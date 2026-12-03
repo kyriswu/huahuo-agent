@@ -13,6 +13,8 @@ it('uses the Agent work disk for BuildKit state even when the Docker root lacks 
     const work = join(root, 'agent.work');
     const bin = join(root, 'bin');
     const calls = join(root, 'docker-calls');
+    const buildkitConfig = join(root, 'buildkitd.toml');
+    writeFileSync(buildkitConfig, 'fixture');
     mkdirSync(work);
     mkdirSync(bin);
     for (const [name, content] of Object.entries({
@@ -40,12 +42,13 @@ it('uses the Agent work disk for BuildKit state even when the Docker root lacks 
     }
     const result = spawnSync('bash', [build, work], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_CALLS: calls },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_CALLS: calls, AGENT_BUILDKIT_CONFIG: buildkitConfig },
     });
     expect(result.status, result.stderr).toBe(0);
     const commands = readFileSync(calls, 'utf8');
     expect(commands).toContain(`volume create --driver local --opt type=none --opt o=bind --opt device=${work}/buildkit buildx_buildkit_huahuo-agent-agent-work_state`);
     expect(commands).toContain('buildx create --name huahuo-agent-agent-work --node huahuo-agent-agent-work');
+    expect(commands).toContain(`--buildkitd-config ${buildkitConfig}`);
     expect(commands).toContain('buildx rm huahuo-agent-agent-work');
     expect(result.stdout.trim()).toBe('sha256:' + 'f'.repeat(64));
   } finally {
