@@ -63,11 +63,16 @@ region=$(jq -er '.region | strings' "$config")
 instance=$(jq -er '.instanceId | strings' "$config")
 ecs_instance=$(jq -er '.ecsInstanceId | strings' "$config")
 image_repository=$(jq -er '.imageRepository | strings | select(length > 0 and length <= 255)' "$config")
+build_storage=$(jq -er '(.buildStorage // "/tmp") | strings' "$config")
 ram_role=$(jq -er '.ramRoleName | strings' "$config")
 [[ "$region" =~ ^[a-z]{2}-[a-z0-9]+(-[a-z0-9]+)*$ && "$instance" =~ ^cri-[a-z0-9]+$ &&
   "$ecs_instance" =~ ^i-[a-zA-Z0-9]{5,80}$ &&
   "$image_repository" =~ ^[a-z0-9][a-z0-9._/-]+$ &&
   "$ram_role" =~ ^[a-zA-Z0-9.-]{1,64}$ && "$ram_role" != . && "$ram_role" != .. ]] || exit 1
+
+if [[ "$build_storage" != /tmp ]]; then
+  [[ "$build_storage" =~ ^/[a-zA-Z0-9/_-]+$ && -d "$build_storage" ]] && root_owned "$build_storage" || exit 1
+fi
 
 aliyun_path=$PATH
 if [[ -e "$install_dir/bin" || -L "$install_dir/bin" ]]; then
@@ -132,7 +137,7 @@ invocation_sha=$(with_ram_role timeout --kill-after=5s 15s "$aliyun_cli" ecs Des
 [[ "$invocation_sha" == "$sha" ]] || exit 1
 
 phase=SOURCE_ARCHIVE_FAILED
-work=$(mktemp -d /tmp/huahuo-agent-build.XXXXXX)
+work=$(mktemp -d "$build_storage/agent-build.XXXXXX")
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=0 GIT_TERMINAL_PROMPT=0
 git init --quiet --template= "$work/git"

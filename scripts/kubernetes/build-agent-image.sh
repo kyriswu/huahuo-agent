@@ -6,6 +6,7 @@ source_sha=$(cat "$work/source-sha")
 repository=$(cat "$work/image-repository")
 registry=${repository%%/*}
 builder=huahuo-agent-${work##*/}
+volume=buildx_buildkit_${builder}_state
 
 case "$(uname -s)/$(uname -m)" in
   Linux/aarch64 | Linux/arm64) ;;
@@ -33,21 +34,31 @@ if [[ "$docker_root" != /* ]]; then
   printf '%s\n' AGENT_BUILD_DOCKER_ROOT_INVALID >&2
   exit 1
 fi
-for storage in "$work" "$docker_root"; do
-  free_kib=$(LC_ALL=C df -k --output=avail -- "$storage" | awk 'NR == 2 { print $1 }')
-  if [[ ! "$free_kib" =~ ^[0-9]+$ ]] || (( free_kib < 25 * 1024 * 1024 )); then
-    printf '%s\n' AGENT_BUILD_DISK_SPACE_BELOW_25_GIB >&2
-    exit 1
-  fi
-done
+work_free=$(LC_ALL=C df -k --output=avail -- "$work" | awk 'NR == 2 { print $1 }')
+if [[ ! "$work_free" =~ ^[0-9]+$ ]] || (( work_free < 25 * 1024 * 1024 )); then
+  printf '%s\n' AGENT_BUILD_DISK_SPACE_BELOW_25_GIB >&2
+  exit 1
+fi
+docker_free=$(LC_ALL=C df -k --output=avail -- "$docker_root" | awk 'NR == 2 { print $1 }')
+if [[ ! "$docker_free" =~ ^[0-9]+$ ]] || (( docker_free < 2 * 1024 * 1024 )); then
+  printf '%s\n' AGENT_BUILD_DOCKER_DISK_SPACE_BELOW_2_GIB >&2
+  exit 1
+fi
 tar -xzf "$work/source.tar.gz" -C "$work/source"
 
 jq -n --arg registry "$registry" \
   --rawfile username "$work/registry-username" --rawfile password "$work/registry-password" \
   '{auths: {($registry): {auth: ("\($username):\($password)" | @base64)}}}' > "$DOCKER_CONFIG/config.json"
 rm -f -- "$work/registry-username" "$work/registry-password"
-trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true' EXIT
-docker buildx create --name "$builder" --driver docker-container \
+cleanup_builder() {
+  docker buildx rm "$builder" >/dev/null 2>&1 || true
+  docker volume rm "$volume" >/dev/null 2>&1 || true
+}
+trap cleanup_builder EXIT
+install -d -m 0700 "$work/buildkit"
+docker volume create --driver local --opt type=none --opt o=bind \
+  --opt "device=$work/buildkit" "$volume" >/dev/null
+docker buildx create --name "$builder" --node "$builder" --driver docker-container \
   --driver-opt memory=3g,cpu-period=100000,cpu-quota=150000,restart-policy=no >&2
 docker buildx build --builder "$builder" --platform linux/arm64 \
   --build-arg MASTRA_BUILD_STUDIO=true \
