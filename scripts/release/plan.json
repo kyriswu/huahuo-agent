@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261203-agent-test-ack-initial",
-  "baseRevision": null,
+  "id": "20261203-agent-test-ack-update",
+  "baseRevision": "4e1341c5deec852ce84af4461cae470b09cbcc1c",
   "services": [
     "agent"
   ],
@@ -11,7 +11,7 @@
     "dataChange": "none"
   },
   "configuration": {
-    "mode": "candidate",
+    "mode": "reuse",
     "reviewedFiles": [
       ".env.example",
       "Dockerfile",
