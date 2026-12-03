@@ -1,6 +1,6 @@
 # 花火 Agent Kubernetes 发布
 
-线上使用阿里云 ACR 和 Kubernetes。手动触发测试发布时，流程先推送镜像到 ACR，再按返回的摘要更新 Deployment。生产复用已验收的同一摘要。代码合并只运行 CI。
+线上使用阿里云 ACR 和 Kubernetes。手动触发测试发布时，流程先推送镜像到 ACR，再按返回的摘要更新 Deployment。代码合并只触发 CI 和现有的只读发布检查。
 
 ## 接入已有集群
 
@@ -33,18 +33,16 @@ Agent Pod 带 `huahuo.io/api-trusted=true`，符合现有 Server K3s 模板的 A
 
 测试发布使用阿里云账号 `1472289886746775` 的 ACK 和 ACR。工作流须先进入受保护的 `main`，并配置相应的 GitHub Environment 与云端权限。
 
-1. 在受保护的 `main` 手动运行 **Agent Kubernetes release**，选择 `test`，在 `source_sha` 填入当前 `test` 的完整提交 SHA。流程核对同一 SHA 的成功 push CI，按 SHA 打包并推送到 ACR。
+1. 在受保护的 `main` 手动运行 **Agent Kubernetes release**，在 `source_sha` 填入当前 `test` 的完整提交 SHA。流程核对同一 SHA 的成功 push CI，按 SHA 打包并推送到 ACR。
 2. 测试部署自动使用这次推送返回的 `sha256:...`。流程先做 Kubernetes 服务端 dry-run，再应用 NetworkPolicy 和工作负载，等待滚动更新，核对容器镜像并验证进程健康和匿名 API 401。记录 Actions 摘要中的源码 SHA、平台和镜像摘要。
-3. 验证测试环境的网关路径、Studio、持久化和业务链路。生产手动选择 `production`，在 `image_digest` 填入同一测试摘要，通过生产环境审批后从 ACR 拉取。生产应用关闭 Studio 页面和资源。
+3. 验证测试环境的网关路径、Studio、持久化和业务链路。生产保留现有的发布就绪检查与审批。
 
-首次接入构建机时可选择 `test` 并勾选 `build_only`，只构建和推送镜像，在 Actions 摘要核对 ARM64 和镜像摘要。构建机一次只跑一个发布构建，BuildKit 容器上限为 1.5 核 CPU 和 3 GiB 内存。构建前，Docker 数据目录与源码临时目录所在文件系统各需至少 25 GiB 空闲。若两者在同一块盘，只需同一份 25 GiB 余量。节点同时承载 Kubernetes 工作负载时，在该构建节点所属节点池将构建预算计入节点预留。 [Buildx 资源限制](https://docs.docker.com/build/builders/drivers/docker-container/) · [ACK 节点资源预留](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/resource-reservation-policy)
+首次接入构建机时可勾选 `build_only`，只构建和推送镜像，在 Actions 摘要核对 ARM64 和镜像摘要。构建机一次只跑一个发布构建，BuildKit 容器上限为 1.5 核 CPU 和 3 GiB 内存。源码临时目录和 BuildKit 状态放在 node01 的 `/var/lib/container/huahuo-agent-build`，开工前至少保留 25 GiB。Docker 根目录至少保留 2 GiB，供构建器容器和镜像元数据使用。节点同时承载 Kubernetes 工作负载时，在该构建节点所属节点池将构建预算计入节点预留。 [Buildx 资源限制](https://docs.docker.com/build/builders/drivers/docker-container/) · [ACK 节点资源预留](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/resource-reservation-policy)
 
 | GitHub 位置 | 所需配置 |
 | --- | --- |
 | 仓库变量 | `AGENT_IMAGE_REPOSITORY`（完整 ACR 地址/命名空间/仓库） |
 | `test` Environment 变量 | `AGENT_ACR_REGION_ID`（ECS 构建所在地域，当前为 `cn-beijing`）、`AGENT_BUILD_INSTANCE_ID`、`AGENT_BUILD_COMMAND_ID` |
-| `test` 和 `production` Environment 变量 | `AGENT_K8S_CONTEXT` 与 `AGENT_K8S_NAMESPACE` |
-| `test` 和 `production` Environment Secret | `AGENT_KUBECONFIG`（已授权、有效期内的完整 kubeconfig） |
 
 北京 ACR 专有网络地址为 `huahuoai-docker-hub-registry-vpc.cn-beijing.cr.aliyuncs.com`。将 `AGENT_IMAGE_REPOSITORY` 设置为 `huahuoai-docker-hub-registry-vpc.cn-beijing.cr.aliyuncs.com/<acr-namespace>/<agent-repository>`，用实际的 ACR 命名空间和 Agent 仓库名替换占位符。ACR 命名空间和 Kubernetes namespace 分别配置。
 
@@ -53,17 +51,18 @@ Agent Pod 带 `huahuo.io/api-trusted=true`，符合现有 Server K3s 模板的 A
 ### 云助手构建机
 
 1. 将 `scripts/kubernetes` 中的 `cloud-build-agent-image.sh`、`acr-auth.sh` 和 `build-agent-image.sh` 从审核过的提交安装到构建节点 `/opt/huahuo-agent-build`。目录和文件由 root 管理。构建节点需要 `git`、`curl`、`jq`、`flock`、阿里云 CLI、ARM64 Docker 和 Buildx。专用 CLI 可放在同目录的 `bin/aliyun`。确认节点能访问 GitHub、构建依赖和 ACR VPC 端点。
-2. 在同一目录用 root 创建 `config.json`，将 `region`、`ecsInstanceId`、`instanceId`、`imageRepository` 和 `ramRoleName` 分别设为地域、构建 ECS 实例 ID、ACR 企业版实例 ID、完整私有仓库地址和 ECS 实例角色名称。实例角色只需读取指定构建命令的调用记录、查询指定 ACR 仓库和推送权限，以及换取短期 ACR 凭据。实例身份通过 IMDSv2 获取。 [云助手权限](https://www.alibabacloud.com/help/en/ecs/user-guide/use-ram-to-implement-permission-control) · [ECS 实例角色](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) · [ACR RAM 权限](https://www.alibabacloud.com/help/en/acr/user-guide/ram-authorization-information)
+2. 在同一目录用 root 创建 `config.json`，将 `region`、`ecsInstanceId`、`instanceId`、`imageRepository` 和 `ramRoleName` 分别设为地域、构建 ECS 实例 ID、ACR 企业版实例 ID、完整私有仓库地址和 ECS 实例角色名称。`buildStorage` 指向已有数据盘上的 Agent 专用目录，由 root 持有，权限 `0700`。实例角色只需读取指定构建命令的调用记录、查询指定 ACR 仓库和推送权限，以及换取短期 ACR 凭据。实例身份通过 IMDSv2 获取。 [云助手权限](https://www.alibabacloud.com/help/en/ecs/user-guide/use-ram-to-implement-permission-control) · [ECS 实例角色](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) · [ACR RAM 权限](https://www.alibabacloud.com/help/en/acr/user-guide/ram-authorization-information)
 3. 注册固定 Shell 命令，启用下列云助手内置变量，执行超时 20 分钟。仅允许受保护的 `main` 使用 GitHub `test` Environment。共享角色对 Agent 的信任需匹配 GitHub 发行方、`sts.aliyuncs.com` 受众和 `repo:kyriswu@5120703/huahuo-agent@1427064230:environment:test`。将 Agent 构建所需的调用和结果读取权限限定为该命令和该实例，调用的 `ecs:CommandRunAs` 固定为 `root`。 [GitHub 环境分支限制](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags) · [云助手内置变量](https://www.alibabacloud.com/help/en/ecs/user-guide/use-custom-parameters-in-cloud-assistant-commands)
 
 ```bash
 exec /usr/bin/env -i /bin/bash -p /opt/huahuo-agent-build/cloud-build-agent-image.sh '{{ACS::InvokeId}}' '{{ACS::CommandId}}'
 ```
 
-4. GitHub 把准确的提交 SHA 写入调用标签 `source-sha`。构建机读取本次调用的标签，确认它等于当前受保护的 `test` 头，再核对相同 SHA 的成功 push CI。随后从该提交归档源码并原生构建、推送 ARM64 镜像。GitHub 核对回执中的仓库、提交 SHA 和镜像摘要后继续。 [云助手调用查询](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinvocations)
+4. GitHub 把准确的提交 SHA 写入调用标签 `source-sha`。构建机读取本次调用的标签，确认它等于当前受保护的 `test` 头，再核对相同 SHA 的成功 push CI。随后从该提交归档源码并原生构建、推送 ARM64 镜像。发布模式同时传递 `release-mode` 和 `control-sha`。node01 核对受保护的 main/test 当前提交，使用 main 上的清单发布，回执在 rollout 和 Service 冒烟通过后发出。GitHub 核对回执中的仓库、提交 SHA 和镜像摘要。 [云助手调用查询](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinvocations)
 
-测试与生产的 Pod 只调度到 Linux ARM64 节点，节点需要能访问 ACR VPC 地址以拉取镜像。自动部署要求 GitHub 托管 runner 能通过已有授权路径访问 Kubernetes API。API 仅在私网可达时，可在能访问该 API 的机器使用以下命令部署已验摘要。部署身份需要应用清单、监视 rollout 和执行 Pod 冒烟所需权限。 [ACK kubeconfig](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/) · [Kubernetes RBAC 实践](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
+测试 Pod 调度到可拉取 ACR VPC 镜像的 Linux ARM64 节点。node01 是唯一的 test 部署执行点，GitHub runner 通过固定的云助手命令触发它。首次由集群管理员在 `ns-applications` 预置 Agent 的 ServiceAccount、Service、NetworkPolicy 和零副本 Deployment，并应用 `k8s/operations/test-agent-release-rbac.yaml`。通过 ACK 私网 API 为 `huahuo-agent-release` 签发凭据，使用 TokenRequest 签发短期凭据，只暂存在 node01 的 `/run/huahuo-agent-release/test-kubeconfig`，context 为 `huahuo-agent-test`，文件由 root 持有，权限 `0600`。每次发布窗口前更新短期凭据。此身份只能修改已预置的具名 Agent 资源。 [ACK kubeconfig](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/) · [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
+需要人工恢复时，在能访问私网 API 的机器以已授权的身份部署已验摘要。发布前用 `pnpm release:review` 核对提交中的 `scripts/release/plan.json`，并以目标环境上一次成功运行的源码提交和摘要为基准。
 ```bash
 KUBECONFIG=/path/to/approved-kubeconfig \
 AGENT_K8S_CONTEXT=approved-context \
@@ -74,7 +73,9 @@ scripts/kubernetes/deploy.sh test 'sha256:<verified-digest>'
 
 ### 回退与存储
 
-每次记录上一成功镜像摘要和使用的配置版本，ACR 保留已使用的摘要。失败先核对 Pod 事件、rollout 状态和实际运行摘要。生产可通过工作流推广上一摘要，测试可使用上面的 `deploy.sh test` 重新部署上一摘要。Mastra 管理自己的表，回退镜像会保留已提交的存储变更。独立 RAG 迁移脚本不参与集群发布。
+每次记录上一成功镜像摘要和使用的配置版本，ACR 保留已使用的摘要。失败先核对 Pod 事件、rollout 状态和实际运行摘要。在 test 可使用上面的 `deploy.sh test` 重新部署上一摘要。Mastra 管理自己的表，回退镜像会保留已提交的存储变更。独立 RAG 迁移脚本不参与集群发布。
+
+测试启停使用 `kubectl scale deployment/huahuo-agent --replicas=0` 和 `--replicas=1`。停机等待 Pod 退出且 Service 的 Ready 端点归零。恢复等待 rollout，复查运行摘要、HTTP、鉴权以及停机前写入的会话。部署和启停串行执行。
 
 仅更新 ConfigMap 或 Secret 时，环境变量会在新 Pod 启动时加载。同一摘要下的配置轮换需要对已授权 Deployment 执行滚动重启，再跑验收。
 

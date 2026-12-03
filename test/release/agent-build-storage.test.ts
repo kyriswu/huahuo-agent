@@ -10,7 +10,7 @@ const build = fileURLToPath(new URL('../../scripts/kubernetes/build-agent-image.
 it('uses the Agent work disk for BuildKit state even when the Docker root lacks 25 GiB', () => {
   const root = mkdtempSync(join(tmpdir(), 'agent-build-storage-'));
   try {
-    const work = join(root, 'agent-work');
+    const work = join(root, 'agent.work');
     const bin = join(root, 'bin');
     const calls = join(root, 'docker-calls');
     mkdirSync(work);

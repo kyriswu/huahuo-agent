@@ -52,6 +52,25 @@ describe('fixed Cloud Assistant Agent build', () => {
     expect(onSubmitted).toHaveBeenCalledExactlyOnceWith('t-fixture');
   });
 
+  it('requires node01 to attest the rollout when the workflow requests a test release', async () => {
+    const release = { ...sts, AGENT_RELEASE_MODE: 'release', GITHUB_SHA: main };
+    const call = fixture(result([{ ...validResult, Output: validResult.Output.replace('AGENT_BUILD_RESULT', 'AGENT_RELEASE_RESULT') }]));
+    await expect(invokeCloudBuild(release, { call })).resolves.toBe(digest);
+    expect(call.mock.calls[0]?.[2].slice(-8)).toEqual([
+      '--Tag.2.Key', 'release-mode', '--Tag.2.Value', 'release',
+      '--Tag.3.Key', 'control-sha', '--Tag.3.Value', main,
+    ]);
+    const buildOnly = fixture(result([validResult]));
+    await expect(invokeCloudBuild(release, { call: buildOnly })).rejects.toThrow('AGENT_BUILD_CLOUD_OUTPUT_INVALID');
+  });
+
+  it('refuses a test release without the protected workflow commit', async () => {
+    const call = vi.fn();
+    await expect(invokeCloudBuild({ ...sts, AGENT_RELEASE_MODE: 'release' }, { call }))
+      .rejects.toThrow('AGENT_BUILD_CLOUD_TARGET_INVALID');
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ InstanceId: 'i-moved' }, 'RESULT_MISMATCH'],
     [{ InvokeId: 't-other' }, 'RESULT_MISMATCH'],

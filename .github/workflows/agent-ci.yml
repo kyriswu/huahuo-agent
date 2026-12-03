@@ -38,6 +38,8 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Typecheck
         run: pnpm typecheck
+      - name: Review release plan without granting deployment
+        run: pnpm release:review
       - name: Render Kubernetes overlays offline
         run: |
           for target in local test production; do

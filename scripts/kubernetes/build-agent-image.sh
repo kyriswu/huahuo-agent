@@ -5,7 +5,8 @@ work=$1
 source_sha=$(cat "$work/source-sha")
 repository=$(cat "$work/image-repository")
 registry=${repository%%/*}
-builder=huahuo-agent-${work##*/}
+work_name=${work##*/}
+builder=huahuo-agent-${work_name//./-}
 volume=buildx_buildkit_${builder}_state
 
 case "$(uname -s)/$(uname -m)" in

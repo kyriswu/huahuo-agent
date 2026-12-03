@@ -106,7 +106,21 @@ verify_images() {
 verify_images
 kube rollout status deployment/huahuo-agent --timeout=360s --request-timeout=370s >/dev/null 2>&1 || fail AGENT_K8S_ROLLOUT_FAILED
 verify_images
-kube exec deployment/huahuo-agent --container=agent --pod-running-timeout=20s --request-timeout=30s \
-  -- node /app/release/runtime-check.mjs >/dev/null 2>&1 || fail AGENT_K8S_RUNTIME_SMOKE_FAILED
+if [[ $target == test && ${AGENT_K8S_SERVICE_SMOKE:-false} == true ]]; then
+  service_ip=$(kube get service/huahuo-agent --request-timeout=15s -o jsonpath='{.spec.clusterIP}')
+  [[ $service_ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail AGENT_K8S_SERVICE_IP_INVALID
+  smoke=(curl --silent --show-error --noproxy '*' --max-time 8 --output /dev/null --write-out '%{http_code}')
+  for attempt in {1..5}; do
+    if [[ $("${smoke[@]}" "http://$service_ip:4111/health") == 200 &&
+      $("${smoke[@]}" "http://$service_ip:4111/api/agents") == 401 ]]; then
+      break
+    fi
+    [[ $attempt != 5 ]] || fail AGENT_K8S_RUNTIME_SMOKE_FAILED
+    sleep 2
+  done
+else
+  kube exec deployment/huahuo-agent --container=agent --pod-running-timeout=20s --request-timeout=30s \
+    -- node /app/release/runtime-check.mjs >/dev/null 2>&1 || fail AGENT_K8S_RUNTIME_SMOKE_FAILED
+fi
 verify_images
 printf 'Agent rollout and runtime smoke passed for %s in namespace %s using %s\n' "$target" "$namespace" "$image"

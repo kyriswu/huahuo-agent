@@ -11,6 +11,7 @@ github_api=https://api.github.com/repos/$repository
 metadata_api=http://100.100.100.200/latest
 work=''
 phase=HOST_CONFIG_INVALID
+receipt=AGENT_BUILD_RESULT
 
 cleanup() {
   local status=$?
@@ -21,7 +22,7 @@ cleanup() {
   if (( status != 0 )); then
     printf 'AGENT_BUILD_ERROR %s\n' "$phase"
   else
-    printf 'AGENT_BUILD_RESULT %s %s %s\n' "$image_repository" "$sha" "$digest"
+    printf '%s %s %s %s\n' "$receipt" "$image_repository" "$sha" "$digest"
   fi
   exit "$status"
 }
@@ -122,7 +123,7 @@ security_token=$(jq -r '.SecurityToken' <<< "$ram_credentials")
 unset ram_credentials
 
 phase=INVOCATION_NOT_VERIFIED
-invocation_sha=$(with_ram_role timeout --kill-after=5s 15s "$aliyun_cli" ecs DescribeInvocations \
+invocation_tags=$(with_ram_role timeout --kill-after=5s 15s "$aliyun_cli" ecs DescribeInvocations \
   --region "$region" --RegionId "$region" --InvokeId "$invoke_id" --CommandId "$command_id" \
   --InstanceId "$ecs_instance" --RepeatMode Once --IncludeOutput false --MaxResults 2 --retry-count 0 --yes |
   jq -er --arg invoke "$invoke_id" --arg command "$command_id" --arg instance "$ecs_instance" '
@@ -131,10 +132,14 @@ invocation_sha=$(with_ram_role timeout --kill-after=5s 15s "$aliyun_cli" ecs Des
     select(.InvokeId == $invoke and .CommandId == $command and .RepeatMode == "Once") |
     select((.InvokeInstances.InvokeInstance | arrays | length) == 1
       and .InvokeInstances.InvokeInstance[0].InstanceId == $instance) |
-    .Tags.Tag | arrays | select(length == 1) | first |
-    select(.TagKey == "source-sha") | .TagValue | strings | select(length == 40 and test("^[0-9a-f]{40}$"))
+    .Tags.Tag | arrays | select(length == 1 or length == 3) |
+    map({key:.TagKey,value:.TagValue}) | from_entries |
+    select((keys == ["source-sha"]) or
+      (keys == ["control-sha","release-mode","source-sha"] and ."release-mode" == "release"
+        and (."control-sha" | strings | test("^[0-9a-f]{40}$"))))
   ')
-[[ "$invocation_sha" == "$sha" ]] || exit 1
+[[ $(jq -er '."source-sha"' <<< "$invocation_tags") == "$sha" ]] || exit 1
+control=$(jq -r '."control-sha" // ""' <<< "$invocation_tags")
 
 phase=SOURCE_ARCHIVE_FAILED
 work=$(mktemp -d "$build_storage/agent-build.XXXXXX")
@@ -145,7 +150,6 @@ timeout --kill-after=5s 120s git -C "$work/git" fetch --quiet --depth=1 --no-tag
   "https://github.com/$repository.git" refs/heads/test
 [[ "$(git -C "$work/git" rev-parse FETCH_HEAD)" == "$sha" ]] || exit 1
 git -C "$work/git" archive --format=tar.gz --output="$work/source.tar.gz" "$sha"
-rm -rf -- "$work/git"
 printf '%s\n' "$sha" > "$work/source-sha"
 printf '%s\n' "$image_repository" > "$work/image-repository"
 
@@ -155,6 +159,34 @@ PATH="$aliyun_path" with_ram_role \
 unset access_key_id access_key_secret security_token
 
 phase=IMAGE_BUILD_FAILED
-digest=$(/bin/bash "$install_dir/build-agent-image.sh" "$work")
+if ! digest=$(/bin/bash "$install_dir/build-agent-image.sh" "$work" 2>"$work/build.log"); then
+  install -m 0600 "$work/build.log" "$install_dir/last-failed-build.log"
+  exit 1
+fi
 phase=IMAGE_DIGEST_INVALID
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+
+if [[ -n "$control" ]]; then
+  phase=CONTROL_REVISION_INVALID
+  for branch in main test; do
+    if [[ "$branch" == main ]]; then expected=$control; else expected=$sha; fi
+    github_get "branches/$branch" | jq -e --arg branch "$branch" --arg expected "$expected" \
+      '.name == $branch and .protected == true and .commit.sha == $expected' >/dev/null
+  done
+  timeout --kill-after=5s 120s git -C "$work/git" fetch --quiet --depth=1 --no-tags \
+    "https://github.com/$repository.git" refs/heads/main
+  [[ "$(git -C "$work/git" rev-parse FETCH_HEAD)" == "$control" ]] || exit 1
+  mkdir "$work/control"
+  git -C "$work/git" archive "$control" scripts/kubernetes/deploy.sh k8s | tar -x -C "$work/control"
+
+  phase=TEST_ROLLOUT_FAILED
+  kubeconfig=/run/huahuo-agent-release/test-kubeconfig
+  root_owned "$kubeconfig"
+  [[ $(kubectl --kubeconfig="$kubeconfig" --context=huahuo-agent-test config view --minify \
+    -o jsonpath='{.clusters[0].cluster.server}') == \
+    https://nlb-l54zc5eubobvslm0cu.cn-beijing.nlb.aliyuncsslb.com:6443 ]]
+  KUBECONFIG="$kubeconfig" AGENT_K8S_CONTEXT=huahuo-agent-test AGENT_K8S_NAMESPACE=ns-applications \
+    AGENT_IMAGE_REPOSITORY="$image_repository" AGENT_K8S_SERVICE_SMOKE=true \
+    /bin/bash "$work/control/scripts/kubernetes/deploy.sh" test "$digest" >/dev/null
+  receipt=AGENT_RELEASE_RESULT
+fi

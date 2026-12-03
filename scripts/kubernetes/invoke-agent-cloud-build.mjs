@@ -16,7 +16,7 @@ const pending = new Set(['Pending', 'Running', 'Stopping']);
 const totalTimeoutMs = 25 * 60_000;
 const pollIntervalMs = 5_000;
 const exec = promisify(execFile);
-const remoteFailure = /^AGENT_BUILD_ERROR (HOST_CONFIG_INVALID|HOST_BUSY|INVOCATION_NOT_VERIFIED|SOURCE_NOT_VERIFIED|SOURCE_ARCHIVE_FAILED|RAM_AUTH_FAILED|ACR_AUTH_FAILED|IMAGE_BUILD_FAILED|IMAGE_DIGEST_INVALID|HOST_CLEANUP_FAILED)\r?\n?$/u;
+const remoteFailure = /^AGENT_BUILD_ERROR (HOST_CONFIG_INVALID|HOST_BUSY|INVOCATION_NOT_VERIFIED|SOURCE_NOT_VERIFIED|SOURCE_ARCHIVE_FAILED|RAM_AUTH_FAILED|ACR_AUTH_FAILED|IMAGE_BUILD_FAILED|IMAGE_DIGEST_INVALID|CONTROL_REVISION_INVALID|TEST_ROLLOUT_FAILED|HOST_CLEANUP_FAILED)\r?\n?$/u;
 
 function cloudBuildConfig(env) {
   const region = env.AGENT_ACR_REGION_ID ?? '';
@@ -24,14 +24,17 @@ function cloudBuildConfig(env) {
   const command = env.AGENT_BUILD_COMMAND_ID ?? '';
   const sha = env.SOURCE_SHA ?? '';
   const imageRepository = env.AGENT_IMAGE_REPOSITORY ?? '';
+  const mode = env.AGENT_RELEASE_MODE ?? 'build-only';
+  const control = env.GITHUB_SHA ?? '';
   if (!/^[a-z][a-z0-9-]{1,39}$/u.test(region) || !/^i-[A-Za-z0-9]{5,80}$/u.test(instance)
-    || !/^c-[A-Za-z0-9]{5,80}$/u.test(command) || !shaPattern.test(sha)) {
+    || !/^c-[A-Za-z0-9]{5,80}$/u.test(command) || !shaPattern.test(sha)
+    || !['build-only', 'release'].includes(mode) || (mode === 'release' && !shaPattern.test(control))) {
     throw Error('AGENT_BUILD_CLOUD_TARGET_INVALID');
   }
   if (imageRepository.length > 255 || !/^[a-z0-9][a-z0-9.-]*(?::[1-9][0-9]{0,4})?(?:\/[a-z0-9][a-z0-9._-]*)+$/u.test(imageRepository)) {
     throw Error('AGENT_BUILD_CLOUD_REPOSITORY_INVALID');
   }
-  return { region, instance, command, sha, imageRepository };
+  return { region, instance, command, sha, imageRepository, mode, control };
 }
 
 export async function verifyCloudBuildOidc(env = process.env, fetchImpl = fetch) {
@@ -76,7 +79,7 @@ async function callEcs(action, region, args, timeout) {
 export async function invokeCloudBuild(env = process.env, {
   call = callEcs, wait = delay, now = () => performance.now(), onSubmitted,
 } = {}) {
-  const { region, instance, command, sha, imageRepository } = cloudBuildConfig(env);
+  const { region, instance, command, sha, imageRepository, mode, control } = cloudBuildConfig(env);
   if (!/^STS\.[A-Za-z0-9._-]{1,240}$/u.test(env.ALIBABA_CLOUD_ACCESS_KEY_ID ?? '')
     || !/^[\x21-\x7e]+$/u.test(env.ALIBABA_CLOUD_ACCESS_KEY_SECRET ?? '')
     || !/^[\x21-\x7e]+$/u.test(env.ALIBABA_CLOUD_SECURITY_TOKEN ?? '')) throw Error('AGENT_BUILD_CLOUD_STS_REQUIRED');
@@ -84,12 +87,16 @@ export async function invokeCloudBuild(env = process.env, {
   const deadline = now() + totalTimeoutMs;
   const remaining = () => Math.max(0, deadline - now());
   const callTimeout = () => Math.max(1, Math.min(10_000, Math.floor(remaining())));
+  const receipt = mode === 'release' ? 'AGENT_RELEASE_RESULT' : 'AGENT_BUILD_RESULT';
+  const releaseTags = mode === 'release'
+    ? ['--Tag.2.Key', 'release-mode', '--Tag.2.Value', mode, '--Tag.3.Key', 'control-sha', '--Tag.3.Value', control]
+    : [];
   let submitted;
   try {
     submitted = await call('InvokeCommand', region, [
       '--CommandId', command, '--InstanceId.1', instance, '--RepeatMode', 'Once', '--Username', 'root',
       '--ClientToken', randomUUID(),
-      '--Tag.1.Key', 'source-sha', '--Tag.1.Value', sha,
+      '--Tag.1.Key', 'source-sha', '--Tag.1.Value', sha, ...releaseTags,
     ], callTimeout());
   } catch {
     // Submission may already have reached ECS. Leave it for reconciliation.
@@ -126,11 +133,11 @@ export async function invokeCloudBuild(env = process.env, {
           throw Error(failure ? `AGENT_BUILD_CLOUD_REMOTE_${failure[1]}` : 'AGENT_BUILD_CLOUD_BUILD_FAILED');
         }
         const result = item.Dropped === 0 && typeof item.Output === 'string' && item.Output.length <= 512
-          && /^AGENT_BUILD_RESULT ([a-z0-9._:/-]+) ([a-f0-9]{40}) (sha256:[a-f0-9]{64})\r?\n?$/u.exec(item.Output);
-        if (!result) throw Error('AGENT_BUILD_CLOUD_OUTPUT_INVALID');
-        if (result[1] !== imageRepository) throw Error('AGENT_BUILD_CLOUD_REPOSITORY_MISMATCH');
-        if (result[2] !== sha) throw Error('AGENT_BUILD_CLOUD_SOURCE_MISMATCH');
-        return result[3];
+          && /^(AGENT_(?:BUILD|RELEASE)_RESULT) ([a-z0-9._:/-]+) ([a-f0-9]{40}) (sha256:[a-f0-9]{64})\r?\n?$/u.exec(item.Output);
+        if (!result || result[1] !== receipt) throw Error('AGENT_BUILD_CLOUD_OUTPUT_INVALID');
+        if (result[2] !== imageRepository) throw Error('AGENT_BUILD_CLOUD_REPOSITORY_MISMATCH');
+        if (result[3] !== sha) throw Error('AGENT_BUILD_CLOUD_SOURCE_MISMATCH');
+        return result[4];
       }
     }
     await wait(Math.min(pollIntervalMs, remaining()));
