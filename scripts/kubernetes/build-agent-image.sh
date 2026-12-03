@@ -59,7 +59,11 @@ trap cleanup_builder EXIT
 install -d -m 0700 "$work/buildkit"
 docker volume create --driver local --opt type=none --opt o=bind \
   --opt "device=$work/buildkit" "$volume" >/dev/null
-docker buildx create --name "$builder" --node "$builder" --driver docker-container \
+builder_opts=()
+if [[ -n ${AGENT_BUILDKIT_CONFIG:-} ]]; then
+  builder_opts=(--buildkitd-config "$AGENT_BUILDKIT_CONFIG")
+fi
+docker buildx create --name "$builder" --node "$builder" --driver docker-container "${builder_opts[@]}" \
   --driver-opt memory=3g,cpu-period=100000,cpu-quota=150000,restart-policy=no >&2
 docker buildx build --builder "$builder" --platform linux/arm64 \
   --build-arg MASTRA_BUILD_STUDIO=true \

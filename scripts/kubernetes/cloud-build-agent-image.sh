@@ -158,6 +158,11 @@ PATH="$aliyun_path" with_ram_role \
   timeout --kill-after=5s 45s /bin/bash "$install_dir/acr-auth.sh" "$region" "$instance" "$image_repository" "$work" >/dev/null || exit 1
 unset access_key_id access_key_secret security_token
 
+phase=HOST_CONFIG_INVALID
+if [[ -e "$install_dir/buildkitd.toml" || -L "$install_dir/buildkitd.toml" ]]; then
+  root_owned "$install_dir/buildkitd.toml"
+  export AGENT_BUILDKIT_CONFIG="$install_dir/buildkitd.toml"
+fi
 phase=IMAGE_BUILD_FAILED
 if ! digest=$(/bin/bash "$install_dir/build-agent-image.sh" "$work" 2>"$work/build.log"); then
   install -m 0600 "$work/build.log" "$install_dir/last-failed-build.log"
