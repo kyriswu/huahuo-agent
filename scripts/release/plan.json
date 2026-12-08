@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261203-agent-test-ack-update",
-  "baseRevision": "4e1341c5deec852ce84af4461cae470b09cbcc1c",
+  "id": "20261208-agent-image-interpretation",
+  "baseRevision": "9edc4cfa6afdbfa9f775af4787a3be0ca87b5a58",
   "services": [
     "agent"
   ],
@@ -13,13 +13,8 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      ".env.example",
-      "Dockerfile",
-      "k8s/base/deployment.yaml",
-      "k8s/overlays/test/deployment.yaml",
-      "scripts/release/kubernetes-preflight.mjs",
       "src/mastra/index.ts",
-      "src/studio/config.ts"
+      "src/mastra/routes/image-interpretations.ts"
     ],
     "changes": []
   },
