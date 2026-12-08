@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@mastra/deployer@1.86.0>@hono/node-ws': 1.3.1
+  '@mastra/deployer@1.87.0>@hono/node-ws': 1.3.1
 
 importers:
 
@@ -15,23 +15,23 @@ importers:
         specifier: 2.0.85
         version: 2.0.85(zod@3.25.76)
       '@mastra/core':
-        specifier: 1.86.0
-        version: 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+        specifier: 1.87.0
+        version: 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       '@mastra/editor':
-        specifier: 0.17.3
-        version: 0.17.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(ws@8.23.1)(zod@3.25.76)
+        specifier: 0.17.4
+        version: 0.17.4(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(ws@8.23.1)(zod@3.25.76)
       '@mastra/memory':
-        specifier: 1.41.3
-        version: 1.41.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
+        specifier: 1.42.0
+        version: 1.42.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
       '@mastra/observability':
-        specifier: 1.24.3
-        version: 1.24.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+        specifier: 1.24.4
+        version: 1.24.4(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
       '@mastra/otel-bridge':
-        specifier: 1.6.2
-        version: 1.6.2(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/sdk-node@0.223.1(@opentelemetry/api@1.9.0))(zod@3.25.76)
+        specifier: 1.6.3
+        version: 1.6.3(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/sdk-node@0.223.1(@opentelemetry/api@1.9.0))(zod@3.25.76)
       '@mastra/pg':
-        specifier: 1.38.0
-        version: 1.38.0(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
+        specifier: 1.39.0
+        version: 1.39.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
       '@opentelemetry/api':
         specifier: 1.9.0
         version: 1.9.0
@@ -67,8 +67,8 @@ importers:
         version: 3.25.76
     devDependencies:
       '@mastra/server':
-        specifier: 1.86.0
-        version: 1.86.0(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+        specifier: 1.87.0
+        version: 1.87.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
       '@types/node':
         specifier: ^26.6.6
         version: 26.6.11
@@ -76,8 +76,8 @@ importers:
         specifier: ^8.15.5
         version: 8.23.1
       mastra:
-        specifier: 1.40.2
-        version: 1.40.2(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/api@1.9.0)(bare-buffer@3.7.4)(zod@3.25.76)
+        specifier: 1.41.0
+        version: 1.41.0(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/api@1.9.0)(bare-buffer@3.7.4)(zod@3.25.76)
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
@@ -547,8 +547,8 @@ packages:
     resolution: {integrity: sha512-qC72D4+CDdjGqJvkFMMEAtancHUQ7/d/tAiHf64z8MopFDmcrtbcJuerDtFceuAfQJ2pDSfCKCtbqoGBNnwg0w==}
     engines: {node: '>=8'}
 
-  '@mastra/core@1.86.0':
-    resolution: {integrity: sha512-7e0Ave5r+5sUS0UfMjq7mtQ0FUVK6pkufYM+v7mNqdDrhiKL7YK+EZinexbZJajqQFRqZvbDJNixLqMK7tpuiQ==}
+  '@mastra/core@1.87.0':
+    resolution: {integrity: sha512-r2Lrwyvsd/nXeXNY1MKrTadkw9Wqnl/HVdTABHSixxs3utw/bAzUOJCidqCd1lAAwNDvyqm+FA/KmGOqeHRkcw==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@json-render/chat': ^0.22.0
@@ -557,14 +557,14 @@ packages:
       '@json-render/chat':
         optional: true
 
-  '@mastra/deployer@1.86.0':
-    resolution: {integrity: sha512-OAb02+Wnz2wE3q3UN9c3eVHOUtF5MEF510mteQZB+6zhwUwids8KwDnxV29rgmUOlmCuwZ8lm5gHEM6b0Ad27A==}
+  '@mastra/deployer@1.87.0':
+    resolution: {integrity: sha512-w1Vu4IZ+B9EdPjZAEQnzmtdT+MQsY90OHWXsGkv/jwDl0OiAlTYhoT5naekKNymvna97jqYr30qiTbgoB1wibg==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.85.1-0 <2.0.0-0'
 
-  '@mastra/editor@0.17.3':
-    resolution: {integrity: sha512-ZsLzdyFzw5qCk2a3StCCc0uT0C0lGeIRoqq4KEXuSf5fPzV3v2MmJ9gxnbZdj+flEa/1wQ4OBmwLWijyVBO7hQ==}
+  '@mastra/editor@0.17.4':
+    resolution: {integrity: sha512-wjePNNUa8d/3/x4NxVf8wwkLzKVAEfG7r5K5r/wiJEuP+i6ljDcEqas78q/xBxZP+vJ6WtHdp44h3qqzB4pz8A==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.85.1-0 <2.0.0-0'
@@ -579,21 +579,21 @@ packages:
     peerDependencies:
       '@mastra/core': '>=1.0.0-0 <2.0.0-0'
 
-  '@mastra/memory@1.41.3':
-    resolution: {integrity: sha512-g5hd3NVOePGkkQxwh5XljUR6k0y/IFg8VRMoZNX5QpgMdHHfzmfV/1tYcAUn8UQCb8A5+duFfUpjA5EdiJq3WQ==}
+  '@mastra/memory@1.42.0':
+    resolution: {integrity: sha512-lM/zL6UHxyTG4fNhIgNt+7tpzQjLdijQMyJ+xmDeAR50vKlVlffG/UKZ3ACMHYxoYHlh2kd52ucDeDqtugssVw==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.85.1-0 <2.0.0-0'
 
-  '@mastra/observability@1.24.3':
-    resolution: {integrity: sha512-BrmOwa0qQpE2RGVLRldqz8Q44uDzwBF4BKh2+U7vECiuGVWJQy0cTGlxFR3qYmSvY3pcHKhxW9hkq8h1h/F+fQ==}
+  '@mastra/observability@1.24.4':
+    resolution: {integrity: sha512-vxRkW0kKu91JGNo23kqZ1vxTGgc9RzEpFjzUC5VvbObeh9oyrxWj/A23DRFpSC4V0XoYFbYmSrSQumPzGEJ1wA==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.16.0-0 <2.0.0-0'
       zod: ^3.25.0 || ^4.0.0
 
-  '@mastra/otel-bridge@1.6.2':
-    resolution: {integrity: sha512-EPMJOBFr6fP4+vsTCZZFw3qgY/nTzp5FbjPhvIj7n2h6H73j66RO/Nsy0YZ/5DgGRrI9CvQ4w3lPRXIsaJTbdQ==}
+  '@mastra/otel-bridge@1.6.3':
+    resolution: {integrity: sha512-kqcuIftqjtZNDx7QUGRu/CtdHcay5hMMZ7WzhM3t2K/2IFpDr3lQbp7TJCmk/+8pzCsiw+vhMGxAX1qPptlpeg==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.16.0-0 <2.0.0-0'
@@ -605,26 +605,26 @@ packages:
       '@opentelemetry/sdk-node':
         optional: true
 
-  '@mastra/otel-exporter@1.6.2':
-    resolution: {integrity: sha512-5nd5XVa5bUVZUl6w01xu/Th5t+SjKXVyBrgLGp3t1r2WzxsTZ85u3hxUCBfIaqPivSoCn7dTCBqpqeXl/1joPw==}
+  '@mastra/otel-exporter@1.6.3':
+    resolution: {integrity: sha512-LKaA+zC+l9Q3kPyFX9RuQaCMJeN3naEoQZCaSyP+P6F+rGgWBz42bKXqWMyRutFyRtLI7yDrzgmVN/EoAnjAVw==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.16.0-0 <2.0.0-0'
 
-  '@mastra/pg@1.38.0':
-    resolution: {integrity: sha512-3LuuD+XFQwu8B0gYEw7ASiM+oNCwsnbc0pmotm6hsaJCtCg0DD1l1+Wb4HxDT/zSZVrNEok53YSZKJj2KGh9Kw==}
+  '@mastra/pg@1.39.0':
+    resolution: {integrity: sha512-q0nlE76ZsXxbCpwCItEA6+2FB1P1YnVDGOB98J7Pla4GTCCQR5XzlbX4cuwz9+w9g2fV/W5D96aHtTw+gm4TsA==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
-      '@mastra/core': '>=1.86.0-0 <2.0.0-0'
+      '@mastra/core': '>=1.87.0-0 <2.0.0-0'
 
-  '@mastra/schema-compat@1.4.1':
-    resolution: {integrity: sha512-Wfr6N+7Z+GT6jGd/vrF5LzceKXDn/SkgMsySdt+RCeIDCY8c29t8ZFvHd4InBwvgWtcq7zMwFQxj4NzlRaRi9A==}
+  '@mastra/schema-compat@1.4.2':
+    resolution: {integrity: sha512-rlT079lP4T0UJR7HzIaslN2essAsTCa3AsizN1ZU6bI6AKZ6Z5fJikMIrA1mx2z4H8GVpQFxv41Go5cd2AXAOQ==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  '@mastra/server@1.86.0':
-    resolution: {integrity: sha512-4o3Euo8mfZkTCy6w8Tk8famOKUqEhQ1q0XfEzar/J2BTi4d2AlFQFQNNFWq20XPq2LQ9W7PMnPza6DdpLJQzDQ==}
+  '@mastra/server@1.87.0':
+    resolution: {integrity: sha512-cP0vzqkBSo4+pYHfcydkovNpvqiArEMsegqmKsjTYZxosQGVru37N1fTC9Nj2sgdXhhWDG+Q8HReLMLEgLc54g==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@mastra/core': '>=1.85.1-0 <2.0.0-0'
@@ -2030,8 +2030,8 @@ packages:
   markdown-table@3.1.0:
     resolution: {integrity: sha512-xpeSCdM+B+6P3ncfgaB7FoDbtJ30xAe6Z18TGT7AgXJsHqCElCICZovQqdRMm7kHgpTyYv36EupqewoFFSB8vw==}
 
-  mastra@1.40.2:
-    resolution: {integrity: sha512-3Dy4oxOTuyvIFsioD4JcyU+ww18wz4sJ0THfVFkwyqWCrSUdEBoXZzeDHCK7hNI/dcAK8KzNRUPN0RyqHg345g==}
+  mastra@1.41.0:
+    resolution: {integrity: sha512-GJVXBDwE1z6tRcOok8yp5EyjWf2nGa2lL5drIXZ98D6+Ila5zwrmQL/M+f0ysIboUTKRoCMcG7v/XecVU0VbGw==}
     engines: {node: '>=22.13.0'}
     hasBin: true
     peerDependencies:
@@ -3122,11 +3122,11 @@ snapshots:
       dequal: 2.0.3
       zod: 3.25.76
 
-  '@composio/mastra@0.10.7(@composio/core@0.18.1(ws@8.23.1)(zod@3.25.76))(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
+  '@composio/mastra@0.10.7(@composio/core@0.18.1(ws@8.23.1)(zod@3.25.76))(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
     dependencies:
       '@composio/core': 0.18.1(ws@8.23.1)(zod@3.25.76)
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/schema-compat': 1.4.1(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/schema-compat': 1.4.2(zod@3.25.76)
       zod: 3.25.76
 
   '@emnapi/core@2.0.0-beta.2':
@@ -3286,7 +3286,7 @@ snapshots:
     dependencies:
       '@lukeed/csprng': 1.1.0
 
-  '@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)':
+  '@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)':
     dependencies:
       '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@grpc/grpc-js@1.14.7)'
       '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@grpc/grpc-js@1.14.7)'
@@ -3297,7 +3297,7 @@ snapshots:
       '@ai-sdk/provider-v7': '@ai-sdk/provider@4.0.38'
       '@isaacs/ttlcache': 2.1.5
       '@lukeed/uuid': 2.0.1
-      '@mastra/schema-compat': 1.4.1(zod@3.25.76)
+      '@mastra/schema-compat': 1.4.2(zod@3.25.76)
       '@standard-schema/spec': 1.1.0
       chat: 4.45.0(zod@3.25.76)
       croner: 10.0.1
@@ -3340,14 +3340,14 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  '@mastra/deployer@1.86.0(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
+  '@mastra/deployer@1.87.0(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
     dependencies:
       '@babel/core': 8.1.4
       '@babel/preset-typescript': 8.0.7(@babel/core@8.1.4)
       '@babel/traverse': 8.1.4
       '@hono/node-ws': 1.3.1(@hono/node-server@1.19.17(hono@4.13.23))(hono@4.13.23)
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/server': 1.86.0(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/server': 1.87.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
       '@optimize-lodash/rollup-plugin': 6.0.0(rollup@4.69.2)
       '@pnpm/config.parse-overrides': 1100.1.9
       '@rollup/plugin-alias': 6.0.0(rollup@4.69.2)
@@ -3381,14 +3381,14 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@mastra/editor@0.17.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(ws@8.23.1)(zod@3.25.76)':
+  '@mastra/editor@0.17.4(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(ws@8.23.1)(zod@3.25.76)':
     dependencies:
       '@arcadeai/arcadejs': 2.4.1
       '@composio/core': 0.18.1(ws@8.23.1)(zod@3.25.76)
-      '@composio/mastra': 0.10.7(@composio/core@0.18.1(ws@8.23.1)(zod@3.25.76))(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/memory': 1.41.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
-      '@mastra/schema-compat': 1.4.1(zod@3.25.76)
+      '@composio/mastra': 0.10.7(@composio/core@0.18.1(ws@8.23.1)(zod@3.25.76))(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/memory': 1.42.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
+      '@mastra/schema-compat': 1.4.2(zod@3.25.76)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
       - '@smithy/hash-node'
@@ -3398,16 +3398,16 @@ snapshots:
       - ws
       - zod
 
-  '@mastra/loggers@1.3.12(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))':
+  '@mastra/loggers@1.3.12(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       pino: 10.4.0
       pino-pretty: 13.2.0
 
-  '@mastra/memory@1.41.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))':
+  '@mastra/memory@1.42.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/schema-compat': 1.4.1(zod@4.6.7)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/schema-compat': 1.4.2(zod@4.6.7)
       async-mutex: 0.5.0
       diff: 9.0.0
       json-schema: 0.4.0
@@ -3418,16 +3418,16 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mastra/observability@1.24.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
+  '@mastra/observability@1.24.4(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       zod: 3.25.76
 
-  '@mastra/otel-bridge@1.6.2(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/sdk-node@0.223.1(@opentelemetry/api@1.9.0))(zod@3.25.76)':
+  '@mastra/otel-bridge@1.6.3(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/sdk-node@0.223.1(@opentelemetry/api@1.9.0))(zod@3.25.76)':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/observability': 1.24.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
-      '@mastra/otel-exporter': 1.6.2(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/observability': 1.24.4(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+      '@mastra/otel-exporter': 1.6.3(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
       '@opentelemetry/api': 1.9.0
       '@opentelemetry/api-logs': 0.223.0
     optionalDependencies:
@@ -3435,10 +3435,10 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  '@mastra/otel-exporter@1.6.2(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
+  '@mastra/otel-exporter@1.6.3(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/observability': 1.24.3(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/observability': 1.24.4(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
       '@opentelemetry/api': 1.9.0
       '@opentelemetry/api-logs': 0.223.0
       '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.0)
@@ -3459,9 +3459,9 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  '@mastra/pg@1.38.0(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))':
+  '@mastra/pg@1.39.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       async-mutex: 0.5.0
       pg: 8.23.1
       pg-connection-string: 2.14.1
@@ -3469,21 +3469,21 @@ snapshots:
     transitivePeerDependencies:
       - pg-native
 
-  '@mastra/schema-compat@1.4.1(zod@3.25.76)':
+  '@mastra/schema-compat@1.4.2(zod@3.25.76)':
     dependencies:
       json-schema-to-zod: 2.8.1
       zod: 3.25.76
       zod-from-json-schema: 0.5.2
 
-  '@mastra/schema-compat@1.4.1(zod@4.6.7)':
+  '@mastra/schema-compat@1.4.2(zod@4.6.7)':
     dependencies:
       json-schema-to-zod: 2.8.1
       zod: 4.6.7
       zod-from-json-schema: 0.5.2
 
-  '@mastra/server@1.86.0(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
+  '@mastra/server@1.87.0(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)':
     dependencies:
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
       hono: 4.13.23
       zod: 3.25.76
 
@@ -4697,15 +4697,15 @@ snapshots:
 
   markdown-table@3.1.0: {}
 
-  mastra@1.40.2(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/api@1.9.0)(bare-buffer@3.7.4)(zod@3.25.76):
+  mastra@1.41.0(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(@opentelemetry/api@1.9.0)(bare-buffer@3.7.4)(zod@3.25.76):
     dependencies:
       '@babel/parser': 8.1.3
       '@babel/types': 8.1.3
       '@clack/prompts': 1.9.0
       '@expo/devcert': 1.2.2
-      '@mastra/core': 1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
-      '@mastra/deployer': 1.86.0(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
-      '@mastra/loggers': 1.3.12(@mastra/core@1.86.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
+      '@mastra/core': 1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76)
+      '@mastra/deployer': 1.87.0(@hono/node-server@1.19.17(hono@4.13.23))(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))(zod@3.25.76)
+      '@mastra/loggers': 1.3.12(@mastra/core@1.87.0(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.9.0)(zod-to-json-schema@3.25.2(zod@3.25.76))(zod@3.25.76))
       archiver: 8.0.0(bare-buffer@3.7.4)
       commander: 14.0.3
       dotenv: 17.4.2
