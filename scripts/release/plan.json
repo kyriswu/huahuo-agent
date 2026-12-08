@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "id": "20261208-agent-image-interpretation",
+  "id": "20261208-agent-creative-positioning",
   "baseRevision": "9edc4cfa6afdbfa9f775af4787a3be0ca87b5a58",
   "services": [
     "agent"
@@ -13,8 +13,12 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
+      "package.json",
+      "pnpm-lock.yaml",
       "src/mastra/index.ts",
-      "src/mastra/routes/image-interpretations.ts"
+      "src/mastra/routes/image-interpretations.ts",
+      "src/mastra/agents/deep-positioning.ts",
+      "src/mastra/memory/huox-memory.ts"
     ],
     "changes": []
   },

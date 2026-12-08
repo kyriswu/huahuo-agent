@@ -131,3 +131,8 @@ export const languageStyleLearningSchema = z.object({
 export type LanguageStyleProfile = NonNullable<z.infer<typeof languageStyleProfileSchema>>;
 export type LanguageStyleLearning = NonNullable<z.infer<typeof languageStyleLearningSchema>>;
 export type LanguageStyleSource = z.infer<typeof languageStyleSourceSchema>;
+
+export const huoxWorkingMemorySchema = z.object({
+  languageStyleProfile: languageStyleProfileSchema,
+  languageStyleLearning: languageStyleLearningSchema,
+});

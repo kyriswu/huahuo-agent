@@ -10,6 +10,8 @@ const probe=net.createServer(); await new Promise(r=>probe.listen(0,'127.0.0.1',
 const port=probe.address().port; await new Promise(r=>probe.close(r));
 const env={}; for(const key of ['PATH','HOME','TMPDIR','VOLTA_HOME'])if(process.env[key])env[key]=process.env[key];
 Object.assign(env,{APP_ENV:'test',NODE_ENV:'production',MASTRA_SKIP_DOTENV:'true',MASTRA_TELEMETRY_DISABLED:'1',MASTRA_POSTGRES_PASSWORD:'',HUAHUO_STUDIO_AUTH_ENABLED:'true',HUAHUO_AGENT_PUBLIC_PATH:'/agent',HUAHUO_STUDIO_ORIGIN:`http://127.0.0.1:${port}`,HUAHUO_SERVER_BASE_URL:'http://127.0.0.1:1',MASTRA_STUDIO_PATH:`${root}/.mastra/output/studio`,MASTRA_HOST:'127.0.0.1',PORT:String(port)});
+// Studio smoke uses only its ephemeral HTTP port. Metrics have separate tests.
+env.METRICS_ENABLED='false';
 if (production) Object.assign(env,{APP_ENV:'production',HUAHUO_STUDIO_AUTH_ENABLED:'false',HUAHUO_SERVER_BASE_URL:'http://server.fixture.invalid'});
 const child=spawn(process.execPath,['.mastra/output/index.mjs'],{cwd:root,env,stdio:['ignore','pipe','pipe']});
 let logs='';child.stdout.on('data',s=>logs+=s);child.stderr.on('data',s=>logs+=s);
@@ -21,7 +23,8 @@ try{
  const request=(path,withIdentity=true)=>fetch(base+path,{headers:withIdentity?headers:{},redirect:'manual',signal:AbortSignal.timeout(4000)});
  assert.equal((await request('/api/agents',false)).status,401);
  const api=await request('/api/agents');assert.equal(api.status,200);
- assert(JSON.stringify(await api.json()).includes('huox'),'AGENT_SCHEMA_UNEXPECTED');
+ const agentList=JSON.stringify(await api.json());
+ for(const id of ['huox','deep-positioning'])assert(agentList.includes(id),'AGENT_MISSING_FROM_BUILT_STUDIO');
  if (production) {
   const html=await readFile(`${root}/.mastra/output/studio/index.html`,'utf8');
   const asset=/<script type="module"[^>]*src="\.\/([^"]+)"/.exec(html)?.[1];assert(asset,'STUDIO_ASSET_MISSING');

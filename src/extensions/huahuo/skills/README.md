@@ -1,11 +1,11 @@
 # Huahuo skills
 
 The active business skills live in the repository's `skills/` directory and
-are registered directly on HuoX through Mastra's native `skills` option:
-deep positioning, opening design, content uplift, situation design, prop
-design, and language style. Their supporting methods are loaded with native
-skill tools. Language style and its learning evidence use native resource
-Working Memory alongside the positioning report.
+use Mastra's native `skills` option. The `deep-positioning` Agent hosts deep
+positioning and uses Thread Working Memory for consultation progress and the
+report draft. HuoX hosts opening design, content uplift, situation design,
+prop design, and language style. It uses Resource Working Memory for
+language style and authorized learning evidence.
 
 Keep executable business integrations in the application/adapters boundaries;
 do not duplicate skill text or user data in this placeholder directory. See

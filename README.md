@@ -11,48 +11,55 @@ The registered `huox` (HuoX) is the primary business-agent entry point. The
 future Huahuo tools should be attached to the primary agent through application
 services.
 
-## Deep positioning and user memory
+## Deep positioning
 
-HuoX includes `skills/an-deep-positioning`, adapted from the supplied skill
-package. It retains the six entry modes, ten deep-consultation subjects,
-quick consultation, and the first-person, thirteen-section account positioning
-report. Ask HuoX “帮我做深度定位”, describe an initial idea to save, resume a
-consultation, or request the saved report. The native `skill_search`, `skill`,
-and `skill_read` tools load its methods and references on demand. HuoX also
-includes the four creative skills described below. It allows up to twenty model
-steps per request by default so loading the methods and saving a report do not
-stop at the framework's five-step default; per-call options can override it.
+Choose **深度定位** in Studio or call the native `deep-positioning` Agent.
+It loads `skills/an-deep-positioning` and retains the six entry modes, ten
+deep consultation subjects, quick consultation, and thirteen-section report.
+Its native Thread Working Memory holds `positioningConsultation` (subject,
+decisions, evidence, and resume point) and `positioningReport` (the consultation
+draft and adoption state). Chat history is scoped to that thread. The model sees
+a recent message window plus this structured state.
 
-HuoX's native `Working Memory` uses the schema in
-`src/mastra/memory/positioning-schema.ts`, with `scope: 'resource'`:
+The product entry point should bind one thread to each authenticated user for
+this Agent, and pass it as `memory.thread` on every turn. Keep that binding on the
+server and reserve the thread for `deep-positioning`. Native Mastra endpoints
+validate user ownership. The product entry point provides the fixed thread
+and controls the memory options. Studio permits selecting threads for testing.
 
-- `positioningReport` is the current report, with thirteen separately editable
-  narrative fields plus stage, adoption status, and sources. Unknown sections
-  stay unset and are shown as not yet discussed in a complete report.
-- `positioningConsultation` holds the current subject, confirmed material,
-  dependencies, and resume point. An initial saved report does not complete
-  the consultation or adopt the agent's recommendations.
-- `languageStyleProfile` contains the current effective style: a short language
-  world, active expression preferences, scenario differences, and source index.
-- `languageStyleLearning` retains authorized source originals, correction
-  comparisons, candidate/inactive preferences, learning records, and conflicts.
+A draft, early wrap-up, diagnosis, or quick consultation stays in the thread.
+After completing the skill's deep blueprint and confirming the thirteen-section
+report with the user, the Agent records its adoption and runs
+`preparePositioningReport`. It returns a structured tool result:
 
-The authenticated user's ID is the resource ID. The same user can continue
-with this memory in a new thread; a different user has a separate resource.
-There is one current positioning report per user resource. Credentials are
-kept in server-owned request context and are not fields in this memory schema.
-Recent message history and title generation retain their existing settings.
+```json
+{
+  "status": "ready",
+  "dimension": "deep_positioning",
+  "sourceThreadId": "<consultation thread ID>",
+  "markdown": "# 我的账号定位报告\n..."
+}
+```
 
-The native `updateWorkingMemory` tool accepts an object under `memory` and
-merges changed JSON fields. Saving follows the skill's authorization rules:
-explicit requests and approval of a concrete proposal authorize that change;
-viewing, comparison, and temporary creative choices do not. A save is reported
-only after the native tool succeeds. PostgreSQL supports atomic resource JSON
-merges; a model tool's in-memory test fallback does not prove cross-process
-database concurrency.
+The tool checks the authenticated thread owner and the saved final report and
+consultation states. It renders all thirteen Markdown sections from the saved
+text. An incomplete or unconfirmed report returns `not_ready`.
+The business database handoff is pending a Server integration. The Server can
+consume the tool result from its authenticated Agent run and save the Markdown
+under the user's `deep_positioning` digital twin dimension. A proposed record
+uses `(user_id, dimension)`, `markdown`, `source_thread_id`, `version`, and timestamps.
+Report database persistence only after a successful Server write. Retrying an
+identical submission should be idempotent.
 
-Business clients can also read or update this memory using the existing
-authenticated native routes:
+Previously stored Resource positioning is retained for review and potential
+migration. HuoX projects only its language-style fields into model context.
+Earlier positioning drafts and progress are not automatically loaded into the
+new consultation thread or submitted as finalized reports.
+
+## Working Memory API
+
+The native endpoints use the Agent's memory scope. Requests go through the
+authenticated gateway and use an existing thread owned by the caller:
 
 ```http
 GET /agent/api/memory/threads/{threadId}/working-memory?agentId=huox
@@ -60,33 +67,16 @@ POST /agent/api/memory/threads/{threadId}/working-memory?agentId=huox
 Authorization: Bearer <USER_JWT>
 Content-Type: application/json
 
-{"mode":"merge","workingMemory":"{\"positioningReport\":{\"corePositioning\":\"我的账号定位……\"}}"}
+{"mode":"merge","workingMemory":"{\"languageStyleProfile\":{\"authorAndScope\":\"短视频口播\"}}"}
 ```
 
-The thread must exist and belong to the authenticated resource. The HTTP body
-uses a JSON **string**, unlike the model tool's `memory` object. HTTP merge
-requires a schema-based resource memory and an atomic-merge storage adapter;
-the configured PostgreSQL adapter supports it. Native routes do not treat a
-unscoped internal calls as a user identity. A future background/admin integration
-would need its own explicitly authorized identity mapping.
-The model's memory tool validates the configured schema. Direct native HTTP
-or programmatic memory writes do not enforce this business schema themselves;
-business clients should validate with `huoxWorkingMemorySchema` before writing.
-
-The package's Python session snapshots, local project files, immutable
-version folders, and SHA receipts are replaced by native current JSON memory.
-Chat messages retain the conversation and tool-call history; there is no claim
-of file-based history or compare-and-swap versioning. Language-style learning
-and maintenance use the two native JSON fields described below. No Python runtime, shell tool,
-extra model provider, or public MCP endpoint is added.
-
-Run commands from the project root so `./skills/an-deep-positioning` resolves.
-The Docker build copies the same private skill directory to `/app/skills`;
-it is not a publicly served asset directory. The isolated regression is:
-
-```bash
-pnpm exec vitest run test/positioning-memory.test.ts
-```
+The HTTP body carries a JSON string. PostgreSQL supports native atomic merge for
+Resource Working Memory. The `deep-positioning` Agent uses the thread's own
+memory, for which the native HTTP endpoint supports replacement. Its model
+`updateWorkingMemory` tool merges field patches in that thread. Serialize turns
+for the same consultation in the product entry point so simultaneous edits do
+not overwrite each other. The model tool validates its schema. Direct callers
+should validate programmatic and HTTP writes with the matching Agent schema.
 
 ## Creative skills
 
@@ -107,9 +97,9 @@ is needed. Docker copies all six skill directories into `/app/skills`.
 For the three audience-only skills, the source protocol permits audience
 information in `coreAudience`, `audienceNeeds`, `coreValue`,
 `personaAndRelationship`, and `boundariesAndOpenQuestions`; only their relevant
-audience portions may be used. These are model instructions about using the
-injected memory, not field-level access controls. Authentication and resource
-ownership remain enforced by the existing server boundary.
+audience portions may be used. The active skill applies the limits to
+authorized positioning material supplied in the conversation. The business
+report lookup can be connected after Server supports it.
 
 Usable current material is sufficient: missing positioning or style does not
 force a new positioning interview. Reuse the newest draft and clear selection
@@ -120,10 +110,8 @@ opening workflow's two modes are preserved as a calling contract; the broader
 IP/marketing workflow agents themselves are not installed by these skills.
 
 Opening, uplift, and props do not propose or perform profile maintenance.
-Situation design retains the positioning-maintenance protocol: an actual
-long-term change can be proposed and, within the user's authorization, saved
-as a native `updateWorkingMemory` patch to `positioningReport`. It does not
-claim file snapshots, report-version history, or compare-and-swap protection.
+Situation design can identify a long-term positioning change and direct the
+user to the existing deep positioning consultation to review it.
 Situation design can also use the saved effective style within its spoken-copy
 scope. An authorized long-term style correction follows the language-style
 skill's learning protocol; a selected situation or generated draft does not
@@ -150,8 +138,7 @@ continued learning, preference correction/deactivation, checking saved
 evidence, and explicit style writing/editing. It uses the original package's
 learning, application, source classification, and meaning-preservation
 methods. Its former filesystem storage is adapted to the native resource
-schema in `src/mastra/memory/language-style-schema.ts`; the existing positioning
-keys and authentication remain the same.
+schema in `src/mastra/memory/language-style-schema.ts`.
 
 `languageStyleProfile` separates known background, tentative understanding,
 and future expression goals. Active preferences distinguish observed habits
@@ -184,13 +171,12 @@ is reported.
 
 Saving uses native `updateWorkingMemory` with changed fields under `memory`.
 Objects merge; arrays replace completely, so updates must keep valid old
-sources and preferences. The two style fields and two positioning fields
-coexist in one resource JSON. One user has one current style across threads;
-there is no per-account/project store. New fields are optional, so existing
-positioning memory needs no data migration or SQL change.
+sources and preferences. One user has one current style across HuoX threads.
+The two fields form HuoX's Resource Working Memory schema.
 
 The two style fields are a **logical separation**: Mastra injects the entire
-Working Memory, including source originals and learning records, each turn.
+style profile and learning data, including source originals and learning
+records, each turn.
 They are not an on-demand archive or physically hidden context. Longer source
 material increases prompt size and model context use. Ordinary application
 is instructed to use the effective profile; learning and specific calibration
@@ -285,14 +271,18 @@ The Mastra packages are pinned in `package.json` and `pnpm-lock.yaml`:
 
 | Package | Version |
 | --- | --- |
-| `@mastra/core` | `1.85.0` |
-| `@mastra/server` | `1.85.0` |
-| `@mastra/editor` | `0.17.2` |
-| `@mastra/memory` | `1.41.2` |
-| `@mastra/observability` | `1.24.2` |
-| `@mastra/otel-bridge` | `1.6.1` |
-| `@mastra/pg` | `1.37.0` |
-| `mastra` CLI | `1.40.1` |
+| `@mastra/core` | `1.86.0` |
+| `@mastra/server` | `1.86.0` |
+| `@mastra/editor` | `0.17.3` |
+| `@mastra/memory` | `1.41.3` |
+| `@mastra/observability` | `1.24.3` |
+| `@mastra/otel-bridge` | `1.6.2` |
+| `@mastra/pg` | `1.38.0` |
+| `mastra` CLI | `1.40.2` |
+
+The lockfile pins `@hono/node-ws` to `1.3.1` under `@mastra/deployer@1.86.0`
+because this CLI bundle uses `@hono/node-server` 1.x and `node-ws` 1.3.2
+requires 2.x. Recheck this override when updating the CLI and deployer.
 
 Update these packages together and commit `pnpm-lock.yaml` with the version
 changes. Validate upgrades with `pnpm run typecheck`, `pnpm test`,

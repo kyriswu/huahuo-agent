@@ -11,7 +11,7 @@
 ## 宿主适配
 
 - `SKILL.md` 增加强制原生协议读取；专业入口与候选数量保留。
-- [受众资料协议](audience-context.md) 将项目报告文件映射为认证用户 `positioningReport` 的原有受众范围。
+- [受众资料协议](audience-context.md) 使用本轮获准的定位报告或材料，保留原有受众范围。
 - [原生运行协议](mastra-runtime.md) 新增当前工具、记忆范围、候选续改与交付边界；不引入外部服务。
 - `使用说明.md` 改为 HuoX／Studio 使用方式，不要求用户导入其他宿主。
 - 未包含原包的 `agents/openai.yaml`、`_user_meta.json`、系统杂项或旧指纹清单；它们不参与专业方法执行。适配文件不沿用旧 `source-map.json` 的内容哈希。
