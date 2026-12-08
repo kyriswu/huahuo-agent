@@ -11,7 +11,7 @@
 ## 宿主适配
 
 - `SKILL.md` 增加强制原生协议读取，保留原处理、选择与整合流程。
-- [受众资料协议](audience-context.md) 将项目报告文件映射为认证用户 `positioningReport` 的原有受众范围。
+- [受众资料协议](audience-context.md) 使用本轮获准的定位报告或材料，保留原有受众范围。
 - [原文与保存边界](student-context.md) 明确当前无作品文件保存能力，交付可复制全文，不以长期记忆代替作品存储。
 - [方法来源](sources.md) 保留教学来源，修改过时指纹清单引用。
 - [原生运行协议](mastra-runtime.md) 新增工具、记忆范围和续改边界；`使用说明.md` 改为 HuoX／Studio 使用方式。

@@ -8,7 +8,7 @@ function runSpan(args: ProcessInputArgs | ProcessOutputStreamArgs): AnySpan | un
   return undefined;
 }
 /** Native passthrough observer, retaining only timestamp/flag in per-request processor state. */
-export function firstTextProcessor(agent: 'huox' | 'weather-agent', metrics: AgentMetrics = agentMetrics) {
+export function firstTextProcessor(agent: 'huox' | 'weather-agent' | 'deep-positioning', metrics: AgentMetrics = agentMetrics) {
   return {
     id: 'huahuo-first-text',
     processInput(args: ProcessInputArgs) {

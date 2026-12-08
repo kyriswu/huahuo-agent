@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { languageStyleLearningSchema, languageStyleProfileSchema } from './language-style-schema.ts';
 
 /** The single canonical report, in the order required by the positioning skill. */
 export const positioningReportSections = [
@@ -66,7 +65,7 @@ const positioningReportSchema = z.object({
   boundariesAndOpenQuestions: reportSection('边界与待确认项', '解释专业、表达、商业、隐私及许可边界和会改变定位的未决项，相关规则保留依据范围；其他章节自身缺口仍留在原位。'),
   sources: notes('本报告实际使用且获准复用的原话、会话／消息来源或材料标识及必要说明；只保留可追溯线索，不编造来源，也不保存整段聊天。'),
 }).optional().describe(
-  '用户级的唯一正式定位报告，按固定13项完整呈现。只在取得当前范围的保存授权后更新；'
+  '当前深度定位会话的报告，按固定13项完整呈现。只在取得当前范围的保存授权后更新；'
   + '保留无关旧内容、用户手改、事实／推演／设计与采用状态。报告和咨询进度分别维护，查询保持只读。',
 );
 
@@ -152,14 +151,10 @@ const positioningConsultationSchema = z.object({
   + '初步报告可单独存在，纯查看、解释或没有新决定的比较不初始化或推进咨询。',
 );
 
-/** Resource-scoped working memory; authorization and persistence policy live in runtime code. */
-export const huoxWorkingMemorySchema = z.object({
+export const deepPositioningWorkingMemorySchema = z.object({
   positioningReport: positioningReportSchema,
   positioningConsultation: positioningConsultationSchema,
-  languageStyleProfile: languageStyleProfileSchema,
-  languageStyleLearning: languageStyleLearningSchema,
 });
 
-export type HuoxWorkingMemory = z.infer<typeof huoxWorkingMemorySchema>;
-export type PositioningReport = NonNullable<HuoxWorkingMemory['positioningReport']>;
-export type PositioningConsultation = NonNullable<HuoxWorkingMemory['positioningConsultation']>;
+type DeepPositioningWorkingMemory = z.infer<typeof deepPositioningWorkingMemorySchema>;
+export type PositioningReport = NonNullable<DeepPositioningWorkingMemory['positioningReport']>;

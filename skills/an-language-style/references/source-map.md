@@ -8,11 +8,11 @@
 - [应用风格](application.md)：保留内容职责、词句选择、必要术语、局部检查、作者立场和表达力度等专业正文；仅资料输入、来源回查、当前值变化与保存结果表述按原生能力调整。
 - [共用档案交接](language-style-handoff.md)：保留只调表达、不搬入内容、不默认回读样文、相关场景应用和独立技能排除规则；文件接口换为实际 Profile／Learning，未注册完整流程不冒充已接入。
 - [档案模板](../assets/templates/profile.md)、[规则模板](../assets/templates/rule.md)、[变更模板](../assets/templates/changes.md)：保留专业栏目、依据与状态、短对照和反例要求，旧文件路径／版本指针改为真实逻辑来源和学习记录，原生工具结果不冒充文件回读。
-- [主动维护](profile-updates.md) 与 [定位报告协议](positioning-report-views.md)：保留具体差异、范围授权、不重复确认、一般赞同不长期化、风格与定位分开、13项同一正式定位等业务约定，按现有 Resource Memory 对齐保存。
+- [主动维护](profile-updates.md) 与 [定位报告协议](positioning-report-views.md)：保留具体差异、范围授权、不重复确认、一般赞同不长期化、风格与定位分开、13项同一正式定位等业务约定，风格使用 Resource Memory，定位修订在独立会话承接。
 
 ## 当前字段与工具
 
-新增 [Mastra 运行与资源记忆协议](mastra-runtime.md)。当前写作依据为 `languageStyleProfile`，完整获准来源与学习分析为 `languageStyleLearning`，获准变化由原生 `updateWorkingMemory` 保存；不是项目文件、额外源库或自定义工具。定位保持独立 `positioningReport`；未获授权、没有实际变化或与本次维护无关的记忆键不改动。
+新增 [Mastra 运行与资源记忆协议](mastra-runtime.md)。当前写作依据为 `languageStyleProfile`，完整获准来源与学习分析为 `languageStyleLearning`，获准变化由原生 `updateWorkingMemory` 保存；不是项目文件、额外源库或自定义工具。定位材料按本轮授权使用，长期修订由独立深度定位会话承接。
 
 这两个风格键会被原生记忆整体加入上下文，用途分层不代表物理隔离或延迟检索。完整 `originalText` 与 correction 的 `beforeText` 保留获准原文，不悄悄换成摘要；长样文会增加后续每轮上下文。普通写作按指令只用相关有效 Profile，具体校准再使用必要 Learning 材料。
 

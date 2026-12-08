@@ -1,11 +1,13 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { Mastra } from '@mastra/core';
 import { MASTRA_RESOURCE_ID_KEY, RequestContext } from '@mastra/core/request-context';
 import { validateSkillContent } from '@mastra/core/skills';
 import { InMemoryStore } from '@mastra/core/storage';
+import { GET_WORKING_MEMORY_ROUTE, UPDATE_WORKING_MEMORY_ROUTE } from '@mastra/server/handlers/memory';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyTrustedIdentity } from '../src/auth/mastra-auth.ts';
+import { positioningReportSections } from '../src/mastra/memory/positioning-schema.ts';
 
 type ChatMessage = {
   role: string;
@@ -83,8 +85,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('HuoX positioning skill and user memory', () => {
-  it('loads the native skill and references, merges profile fields, and isolates users across threads', async () => {
+describe('Deep Positioning skill and thread memory', () => {
+  it('loads the native skill, preserves progress within one thread, and isolates other threads', async () => {
     const modelBaseUrl = 'http://127.0.0.1:44113/v1';
     vi.stubEnv('APP_ENV', 'test');
     vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
@@ -98,6 +100,15 @@ describe('HuoX positioning skill and user memory', () => {
     const alicePositioning = 'ALICE_ONLY_POSITIONING_7e94：真实生活中的母婴知识分享';
     const aliceAudience = '初次育儿的年轻父母';
     const revisedAudience = '正在学习科学育儿的双职工家庭';
+    const aliceProgress = 'ALICE_THREAD_PROGRESS_649e：接着讨论专业内容与生活内容的关系。';
+    const oldPositioning = 'LEGACY_RESOURCE_POSITIONING_24c8';
+    const resourceStyle = 'RESOURCE_STYLE_7b25';
+    const resourceId = 'a0000000-0000-4000-8000-000000000001';
+    const threadId = 'positioning-alice-one';
+    const initialMemory = {
+      positioningReport: { corePositioning: alicePositioning, coreAudience: aliceAudience },
+      positioningConsultation: { mode: 'deep', currentSubjectId: 'audience_insight', resumePoint: aliceProgress },
+    };
     const requests: ChatRequest[] = [];
     const toolCalls: Array<{ name: string; input: unknown }> = [
       { name: 'skill_search', input: { query: '深度定位', skillNames: [skillName], topK: 3 } },
@@ -105,7 +116,7 @@ describe('HuoX positioning skill and user memory', () => {
       { name: 'skill_read', input: { skillName, path: referencePath } },
       {
         name: 'updateWorkingMemory',
-        input: { memory: { positioningReport: { corePositioning: alicePositioning, coreAudience: aliceAudience } } },
+        input: { memory: initialMemory },
       },
     ];
 
@@ -131,20 +142,30 @@ describe('HuoX positioning skill and user memory', () => {
       }, 'tool_calls');
     }));
 
-    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { deepPositioningAgent } = await import('../src/mastra/agents/deep-positioning.ts');
     const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
     const storage = new InMemoryStore({ id: 'positioning-memory-regression' });
     const mastra = new Mastra({
-      agents: { huoxAgent },
+      agents: { deepPositioningAgent },
       gateways: { chatgptOpenAI: chatgptOpenAIGateway },
       storage,
       logger: false,
     });
 
     try {
-      const skill = await huoxAgent.getSkill(skillName);
+      const memory = await deepPositioningAgent.getMemory();
+      const memoryStore = await storage.getStore('memory');
+      if (!memory || !memoryStore) throw new Error('The isolated positioning memory store is required');
+      const legacyMemory = JSON.stringify({
+        positioningReport: { corePositioning: oldPositioning },
+        languageStyleProfile: { authorAndScope: resourceStyle },
+      });
+      await memoryStore.updateResource({ resourceId, workingMemory: legacyMemory });
+      const readThreadMemory = async () => (await memoryStore.getThreadById({ threadId }))?.metadata?.workingMemory;
+
+      const skill = await deepPositioningAgent.getSkill(skillName);
       expect(skill).not.toBeNull();
-      if (!skill) throw new Error('The positioning skill must be configured on HuoX');
+      if (!skill) throw new Error('The positioning skill must be configured on Deep Positioning');
       const reference = await readFile(join(skill.path, referencePath), 'utf8');
       const chineseAsset = skill.assets.find(path => /\p{Script=Han}/u.test(path));
       expect(chineseAsset).toBeDefined();
@@ -152,9 +173,9 @@ describe('HuoX positioning skill and user memory', () => {
       const asset = await readFile(join(skill.path, assetPath), 'utf8');
       toolCalls.splice(3, 0, { name: 'skill_read', input: { skillName, path: assetPath } });
 
-      const first = await huoxAgent.generate('请做深度定位，并保存我确认的定位结论。', {
-        memory: { thread: 'positioning-alice-one', resource: 'positioning-alice' },
-        requestContext: userContext('positioning-alice'),
+      const first = await deepPositioningAgent.generate('请做深度定位，记录目前谈到哪里。', {
+        memory: { thread: threadId, resource: resourceId },
+        requestContext: userContext(resourceId),
         maxSteps: 7,
         modelSettings: { maxRetries: 0 },
       });
@@ -168,44 +189,46 @@ describe('HuoX positioning skill and user memory', () => {
       expect(messageText(requests[2].messages)).toContain(contentLine(skill.instructions));
       expect(messageText(requests[3].messages)).toContain(contentLine(reference));
       expect(messageText(requests[4].messages)).toContain(contentLine(asset));
+      for (const request of requests) {
+        expect(messageText(request.messages)).not.toContain(oldPositioning);
+        expect(messageText(request.messages)).not.toContain(resourceStyle);
+      }
       expect(requests[0].tools?.find(tool => tool.function.name === 'updateWorkingMemory')?.function.parameters)
         .toMatchObject({ type: 'object', properties: { memory: { type: 'object' } }, required: ['memory'] });
 
-      const memory = await huoxAgent.getMemory();
-      if (!memory) throw new Error('HuoX memory must be configured');
-      const memoryStore = await storage.getStore('memory');
-      if (!memoryStore) throw new Error('The isolated memory store must be available');
-      const firstResource = await memoryStore.getResourceById({ resourceId: 'positioning-alice' });
-      expect(JSON.parse(firstResource?.workingMemory ?? '{}')).toMatchObject({
-        positioningReport: { corePositioning: alicePositioning, coreAudience: aliceAudience },
-      });
+      expect(JSON.parse(String(await readThreadMemory()))).toEqual(initialMemory);
 
       toolCalls.push({
         name: 'updateWorkingMemory',
         input: { memory: { positioningReport: { coreAudience: revisedAudience } } },
       });
-      await huoxAgent.generate('只修改核心受众，保留已经确认的核心定位。', {
-        memory: { thread: 'positioning-alice-one', resource: 'positioning-alice' },
-        requestContext: userContext('positioning-alice'),
+      const beforeResume = requests.length;
+      await deepPositioningAgent.generate('只修改核心受众，保留已经确认的核心定位。', {
+        memory: { thread: threadId, resource: resourceId },
+        requestContext: userContext(resourceId),
         maxSteps: 3,
         modelSettings: { maxRetries: 0 },
       });
       expect(toolCalls).toHaveLength(0);
-      const revisedResource = await memoryStore.getResourceById({ resourceId: 'positioning-alice' });
-      expect(JSON.parse(revisedResource?.workingMemory ?? '{}')).toMatchObject({
+      expect(messageText(requests[beforeResume].messages)).toContain(alicePositioning);
+      expect(messageText(requests[beforeResume].messages)).toContain(aliceProgress);
+      expect(JSON.parse(String(await readThreadMemory()))).toEqual({
+        ...initialMemory,
         positioningReport: { corePositioning: alicePositioning, coreAudience: revisedAudience },
       });
 
-      await huoxAgent.generate('这是新聊天，请使用我已有的定位。', {
-        memory: { thread: 'positioning-alice-two', resource: 'positioning-alice' },
-        requestContext: userContext('positioning-alice'),
+      // Verify storage isolation even if a caller starts another thread for the same account.
+      await deepPositioningAgent.generate('这是同一用户的另一条测试会话。', {
+        memory: { thread: 'positioning-alice-two', resource: resourceId },
+        requestContext: userContext(resourceId),
         maxSteps: 1,
         modelSettings: { maxRetries: 0 },
       });
-      expect(messageText(requests.at(-1)!.messages)).toContain(alicePositioning);
-      expect(messageText(requests.at(-1)!.messages)).toContain(revisedAudience);
+      expect(messageText(requests.at(-1)!.messages)).not.toContain(alicePositioning);
+      expect(messageText(requests.at(-1)!.messages)).not.toContain(revisedAudience);
+      expect(messageText(requests.at(-1)!.messages)).not.toContain(aliceProgress);
 
-      await huoxAgent.generate('这是另一位用户的新聊天。', {
+      await deepPositioningAgent.generate('这是另一位用户的新聊天。', {
         memory: { thread: 'positioning-bob-one', resource: 'positioning-bob' },
         requestContext: userContext('positioning-bob'),
         maxSteps: 1,
@@ -213,36 +236,29 @@ describe('HuoX positioning skill and user memory', () => {
       });
       expect(messageText(requests.at(-1)!.messages)).not.toContain(alicePositioning);
       expect(messageText(requests.at(-1)!.messages)).not.toContain(revisedAudience);
+      expect(messageText(requests.at(-1)!.messages)).not.toContain(aliceProgress);
       expect(await memoryStore.getResourceById({ resourceId: 'positioning-bob' })).toBeNull();
 
-      // The native tool above uses its fallback merge path. In-memory results are not evidence
-      // that PostgreSQL's row-locked, cross-process atomic merge has been exercised.
-      expect(await memory.supportsAtomicWorkingMemoryMerge()).toBe(false);
-
-      // Exercise the framework's actual HTTP route handler without opening a socket or bypassing
-      // ownership checks. Resolve it through the installed CLI's dependency, not an application shim.
-      const require = createRequire(import.meta.url);
-      const routePath = require.resolve('@mastra/server/handlers/memory', { paths: [require.resolve('mastra')] });
-      const { UPDATE_WORKING_MEMORY_ROUTE } = require(routePath) as {
-        UPDATE_WORKING_MEMORY_ROUTE: { handler(input: {
-          mastra: Mastra;
-          agentId: string;
-          threadId: string;
-          resourceId: string;
-          requestContext: RequestContext;
-          workingMemory: string;
-          mode: 'merge' | 'replace';
-        }): Promise<{ success: boolean }> };
-      };
+      // Exercise the framework's actual HTTP memory handlers with trusted identity.
       const routeParams = {
         mastra,
-        agentId: huoxAgent.id,
-        threadId: 'positioning-alice-one',
-        resourceId: 'positioning-alice',
-        requestContext: userContext('positioning-alice'),
+        agentId: deepPositioningAgent.id,
+        threadId,
+        resourceId,
+        requestContext: userContext(resourceId),
+        abortSignal: new AbortController().signal,
       };
       const modelCallsBeforeApi = requests.length;
-      const originalMemory = (await memoryStore.getResourceById({ resourceId: 'positioning-alice' }))!.workingMemory;
+      const originalMemory = await readThreadMemory();
+      await expect(GET_WORKING_MEMORY_ROUTE.handler({
+        ...routeParams,
+        resourceId: 'positioning-bob',
+        memoryConfig: { workingMemory: { scope: 'resource' } },
+      })).resolves.toMatchObject({ workingMemory: originalMemory, source: 'thread', threadExists: true });
+      await expect(GET_WORKING_MEMORY_ROUTE.handler({
+        ...routeParams,
+        requestContext: userContext('positioning-bob'),
+      })).rejects.toMatchObject({ status: 403 });
       await expect(UPDATE_WORKING_MEMORY_ROUTE.handler({
         ...routeParams,
         requestContext: userContext('positioning-bob'),
@@ -250,8 +266,7 @@ describe('HuoX positioning skill and user memory', () => {
         workingMemory: JSON.stringify({ positioningReport: { corePositioning: 'forged Bob update' } }),
         mode: 'replace',
       })).rejects.toMatchObject({ status: 403 });
-      expect((await memoryStore.getResourceById({ resourceId: 'positioning-alice' }))!.workingMemory)
-        .toBe(originalMemory);
+      expect(await readThreadMemory()).toBe(originalMemory);
 
       await expect(UPDATE_WORKING_MEMORY_ROUTE.handler({
         ...routeParams,
@@ -259,37 +274,82 @@ describe('HuoX positioning skill and user memory', () => {
         mode: 'merge',
       })).rejects.toMatchObject({ status: 400 });
 
-      const replacement = { positioningReport: { corePositioning: alicePositioning, coreAudience: '业务 API 更新的受众' } };
+      const replacement = { ...initialMemory, positioningReport: {
+        corePositioning: alicePositioning, coreAudience: '本次咨询修订的受众',
+      } };
       await expect(UPDATE_WORKING_MEMORY_ROUTE.handler({
         ...routeParams,
         workingMemory: JSON.stringify(replacement),
         mode: 'replace',
       })).resolves.toEqual({ success: true });
-      expect(JSON.parse((await memoryStore.getResourceById({ resourceId: 'positioning-alice' }))!.workingMemory!))
-        .toEqual(replacement);
+      expect(JSON.parse(String(await readThreadMemory()))).toEqual(replacement);
+      expect((await memoryStore.getResourceById({ resourceId }))?.workingMemory).toBe(legacyMemory);
       expect(requests).toHaveLength(modelCallsBeforeApi);
+
+      const trustedContext = new RequestContext();
+      applyTrustedIdentity(trustedContext, {
+        id: resourceId, userId: resourceId, sessionId: 'a0000000-0000-4000-8000-000000000002',
+        authMethod: 'bearer', traceId: 'positioning-report-fixture',
+      });
+      const runReportTool = async (message: string) => {
+        toolCalls.push({ name: 'preparePositioningReport', input: {} });
+        const result = await deepPositioningAgent.generate(message, {
+          memory: { thread: threadId, resource: resourceId },
+          requestContext: trustedContext,
+          maxSteps: 4,
+          modelSettings: { maxRetries: 0 },
+        });
+        expect(toolCalls).toHaveLength(0);
+        return result.steps.flatMap(step => step.toolResults)
+          .find(part => part.payload.toolName === 'preparePositioningReport')?.payload.result;
+      };
+
+      expect(await runReportTool('先到这里，保留阶段稿。')).toEqual({ status: 'not_ready' });
+      const sections = Object.fromEntries(positioningReportSections.map(({ key, title }) => [key, `我的${title}正文`]));
+      const early = { positioningReport: { ...sections, stage: 'final', adoptionStatus: 'adopted' },
+        positioningConsultation: { mode: 'simple', currentSubjectId: 'quick_construction', subjectStatus: 'accepted_for_now' } };
+      toolCalls.push({ name: 'updateWorkingMemory', input: { memory: early } });
+      expect(await runReportTool('确认这个快速定位方向。')).toEqual({ status: 'not_ready' });
+
+      toolCalls.push({ name: 'updateWorkingMemory', input: { memory: {
+        positioningConsultation: { mode: 'deep', currentSubjectId: 'final_blueprint', subjectStatus: 'accepted_for_now' },
+      } } });
+      const ready = await runReportTool('确认完整的深度定位总报告。');
+      expect(ready).toEqual({
+        status: 'ready', dimension: 'deep_positioning', sourceThreadId: threadId,
+        markdown: expect.stringContaining('# 我的账号定位报告\n'),
+      });
+      const markdown = (ready as { markdown: string }).markdown;
+      expect(markdown.match(/^## \d+\. .+$/gmu)).toEqual(
+        positioningReportSections.map(({ title }, index) => `## ${index + 1}. ${title}`),
+      );
+      expect(markdown).toContain('我的内容方向与成长正文');
+      expect((await memoryStore.getResourceById({ resourceId }))?.workingMemory).toBe(legacyMemory);
     } finally {
       await mastra.shutdown();
     }
   }, 20_000);
 
   it('supports partial positioning updates without admitting unrelated memory fields', async () => {
-    const { huoxWorkingMemorySchema } = await import('../src/mastra/memory/positioning-schema.ts');
-    expect(huoxWorkingMemorySchema.safeParse({
+    const { deepPositioningWorkingMemorySchema } = await import('../src/mastra/memory/positioning-schema.ts');
+    expect(deepPositioningWorkingMemorySchema.safeParse({
       positioningReport: { coreAudience: '用户已确认的新受众' },
     }).success).toBe(true);
 
-    const unrelated = huoxWorkingMemorySchema.safeParse({ learningSummary: 'unrelated report' });
-    if (unrelated.success) expect(unrelated.data).not.toHaveProperty('learningSummary');
+    const unrelated = deepPositioningWorkingMemorySchema.safeParse({
+      languageStyleProfile: { authorAndScope: 'outside the positioning session' },
+    });
+    if (unrelated.success) expect(unrelated.data).not.toHaveProperty('languageStyleProfile');
     else expect(unrelated.error.issues.length).toBeGreaterThan(0);
   });
 
   it('discovers valid skill content and resolves every local Markdown link', async () => {
     vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Skill file checks must not make network requests'); }));
+    const { deepPositioningAgent } = await import('../src/mastra/agents/deep-positioning.ts');
     const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
-    const skills = await huoxAgent.listSkills();
-    expect(skills.map(skill => skill.name)).toContain('an-deep-positioning');
-    const skill = await huoxAgent.getSkill('an-deep-positioning');
+    expect((await deepPositioningAgent.listSkills()).map(skill => skill.name)).toEqual(['an-deep-positioning']);
+    expect(await huoxAgent.getSkill('an-deep-positioning')).toBeNull();
+    const skill = await deepPositioningAgent.getSkill('an-deep-positioning');
     if (!skill) throw new Error('The positioning skill must be discoverable');
     const root = resolve(skill.path);
     const main = await readFile(join(root, 'SKILL.md'), 'utf8');

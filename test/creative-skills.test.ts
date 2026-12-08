@@ -196,7 +196,7 @@ describe('HuoX creative skill migration', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('loads each creative skill through native tools with the current draft and resource memory', async () => {
+  it('loads each creative skill with the current draft and the supplied positioning report', async () => {
     vi.stubEnv('APP_ENV', 'test');
     vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
     vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44114/v1');
@@ -207,8 +207,7 @@ describe('HuoX creative skill migration', () => {
     const requests: ChatRequest[] = [];
     const calls: ModelToolCall[] = [];
     // Only model responses are scripted. Native skill search, reads, processors and
-    // memory injection execute normally, in isolation. This does NOT validate natural
-    // model routing, creative quality, candidate generation or consent decisions.
+    // input processing execute normally, in isolation.
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url !== 'http://127.0.0.1:44114/v1/chat/completions') {
@@ -223,16 +222,14 @@ describe('HuoX creative skill migration', () => {
     const storage = new InMemoryStore({ id: 'creative-skills-isolated' });
     const mastra = new Mastra({ agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
     try {
-      const memory = await huoxAgent.getMemory();
-      if (!memory) throw new Error('HuoX must expose its native memory');
       const resourceId = 'creative-alice';
-      await memory.createThread({ threadId: 'creative-seed', resourceId });
       const audience = 'CREATIVE_ALICE_AUDIENCE_28ac：初次经营社区咖啡店的店主';
-      await memory.updateWorkingMemory({ threadId: 'creative-seed', resourceId,
-        workingMemory: JSON.stringify({ positioningReport: { coreAudience: audience } }) });
+      const legacyAudience = 'LEGACY_CREATIVE_AUDIENCE_a46e：已经停止采用的旧定位。';
+      const oldResourceMemory = JSON.stringify({ positioningReport: { coreAudience: legacyAudience } });
+      const report = `# 我的账号定位报告\n\n## 核心用户\n${audience}`;
       const memoryStore = await storage.getStore('memory');
       if (!memoryStore) throw new Error('An isolated memory store is required');
-      const initial = (await memoryStore.getResourceById({ resourceId }))!.workingMemory;
+      await memoryStore.updateResource({ resourceId, workingMemory: oldResourceMemory });
       for (const [index, skill] of creativeSkills.entries()) {
         const requestStart = requests.length;
         const draft = `CURRENT_DRAFT_${index}_b814：我开了一家小咖啡店，每天认真做好一杯咖啡。`;
@@ -244,7 +241,7 @@ describe('HuoX creative skill migration', () => {
         );
         const context = new RequestContext();
         context.set(MASTRA_RESOURCE_ID_KEY, resourceId);
-        await huoxAgent.generate(`请做${skill.title}。原稿：${draft}`, {
+        await huoxAgent.generate(`请做${skill.title}。原稿：${draft}\n本轮请参考我的报告：\n${report}`, {
           memory: { thread: `creative-case-${index}`, resource: resourceId },
           requestContext: context,
           maxSteps: 6,
@@ -259,6 +256,7 @@ describe('HuoX creative skill migration', () => {
         for (const request of runRequests) {
           expect(messageText(request)).toContain(draft);
           expect(messageText(request)).toContain(audience);
+          expect(messageText(request)).not.toContain(legacyAudience);
         }
         const runtime = await readFile(join('skills', skill.name, 'references/mastra-runtime.md'), 'utf8');
         const method = await readFile(join('skills', skill.name, skill.method), 'utf8');
@@ -269,9 +267,7 @@ describe('HuoX creative skill migration', () => {
         expect(messageText(runRequests[3])).toContain(runtimeLine);
         expect(messageText(runRequests[4])).toContain(methodLine);
       }
-      // With no update requested by the scripted model, creative reads do not alter
-      // positioning memory. This is not a test of an LLM refusing unauthorized saves.
-      expect((await memoryStore.getResourceById({ resourceId }))!.workingMemory).toBe(initial);
+      expect((await memoryStore.getResourceById({ resourceId }))?.workingMemory).toBe(oldResourceMemory);
     } finally {
       await mastra.shutdown();
     }

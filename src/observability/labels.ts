@@ -1,7 +1,7 @@
 // Every value comes from startup configuration or this finite dictionary, never request text.
 const label = (value: unknown, allowed: ReadonlySet<string>) => typeof value === 'string' && allowed.has(value) ? value : 'other';
-const agents = new Set(['huox', 'weather-agent']);
-const tools = new Set(['huahuo-rag-query', 'get-weather', 'online-search', 'url-fetch', 'updateWorkingMemory', 'skill_search', 'skill_read', 'skill_load']);
+const agents = new Set(['huox', 'weather-agent', 'deep-positioning']);
+const tools = new Set(['huahuo-rag-query', 'get-weather', 'online-search', 'url-fetch', 'updateWorkingMemory', 'skill_search', 'skill_read', 'skill_load', 'preparePositioningReport']);
 const providers = new Set(['deepseek', 'openai', 'cliproxy']);
 const models = new Set([process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-v4-flash', process.env.OPENAI_MODEL?.trim() || 'gpt-6.1-sol', process.env.CLIPROXY_MODEL?.trim() || 'gpt-6.1-sol'].filter(value => /^[A-Za-z0-9._:-]{1,96}$/u.test(value)));
 export const agentLabel = (value: unknown) => label(value, agents);
