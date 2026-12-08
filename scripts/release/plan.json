@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261208-agent-creative-positioning",
-  "baseRevision": "9edc4cfa6afdbfa9f775af4787a3be0ca87b5a58",
+  "id": "20261208-agent-mastra-187",
+  "baseRevision": "72d838d2ef03903806636241fceb1408da968605",
   "services": [
     "agent"
   ],
@@ -15,10 +15,9 @@
     "reviewedFiles": [
       "package.json",
       "pnpm-lock.yaml",
-      "src/mastra/index.ts",
-      "src/mastra/routes/image-interpretations.ts",
-      "src/mastra/agents/deep-positioning.ts",
-      "src/mastra/memory/huox-memory.ts"
+      ".env.example",
+      "k8s/base/deployment.yaml",
+      "k8s/overlays/test/deployment.yaml"
     ],
     "changes": []
   },

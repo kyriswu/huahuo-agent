@@ -271,16 +271,16 @@ The Mastra packages are pinned in `package.json` and `pnpm-lock.yaml`:
 
 | Package | Version |
 | --- | --- |
-| `@mastra/core` | `1.86.0` |
-| `@mastra/server` | `1.86.0` |
-| `@mastra/editor` | `0.17.3` |
-| `@mastra/memory` | `1.41.3` |
-| `@mastra/observability` | `1.24.3` |
-| `@mastra/otel-bridge` | `1.6.2` |
-| `@mastra/pg` | `1.38.0` |
-| `mastra` CLI | `1.40.2` |
+| `@mastra/core` | `1.87.0` |
+| `@mastra/server` | `1.87.0` |
+| `@mastra/editor` | `0.17.4` |
+| `@mastra/memory` | `1.42.0` |
+| `@mastra/observability` | `1.24.4` |
+| `@mastra/otel-bridge` | `1.6.3` |
+| `@mastra/pg` | `1.39.0` |
+| `mastra` CLI | `1.41.0` |
 
-The lockfile pins `@hono/node-ws` to `1.3.1` under `@mastra/deployer@1.86.0`
+The lockfile pins `@hono/node-ws` to `1.3.1` under `@mastra/deployer@1.87.0`
 because this CLI bundle uses `@hono/node-server` 1.x and `node-ws` 1.3.2
 requires 2.x. Recheck this override when updating the CLI and deployer.
 
