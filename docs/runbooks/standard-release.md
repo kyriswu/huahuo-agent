@@ -60,7 +60,20 @@ exec /usr/bin/env -i /bin/bash -p /opt/huahuo-agent-build/cloud-build-agent-imag
 
 4. GitHub 把准确的提交 SHA 写入调用标签 `source-sha`。构建机读取本次调用的标签，确认它等于当前受保护的 `test` 头，再核对相同 SHA 的成功 push CI。随后从该提交归档源码并原生构建、推送 ARM64 镜像。发布模式同时传递 `release-mode` 和 `control-sha`。node01 核对受保护的 main/test 当前提交，使用 main 上的清单发布，回执在 rollout 和 Service 冒烟通过后发出。GitHub 核对回执中的仓库、提交 SHA 和镜像摘要。 [云助手调用查询](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinvocations)
 
-测试 Pod 调度到可拉取 ACR VPC 镜像的 Linux ARM64 节点。node01 是唯一的 test 部署执行点，GitHub runner 通过固定的云助手命令触发它。首次由集群管理员在 `ns-applications` 预置 Agent 的 ServiceAccount、Service、NetworkPolicy 和零副本 Deployment，并应用 `k8s/operations/test-agent-release-rbac.yaml`。通过 ACK 私网 API 为 `huahuo-agent-release` 签发凭据，使用 TokenRequest 签发短期凭据，只暂存在 node01 的 `/run/huahuo-agent-release/test-kubeconfig`，context 为 `huahuo-agent-test`，文件由 root 持有，权限 `0600`。每次发布窗口前更新短期凭据。此身份只能修改已预置的具名 Agent 资源。 [ACK kubeconfig](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubeconfig-operation-guide/) · [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+测试 Pod 调度到可拉取 ACR VPC 镜像的 Linux ARM64 节点。node01 是唯一的 test 部署执行点，GitHub runner 通过固定的云助手命令触发它。首次由集群管理员在 `ns-applications` 预置 Agent 的 ServiceAccount、Service、NetworkPolicy 和零副本 Deployment，并应用 `k8s/operations/test-agent-release-rbac.yaml`。发布账号只能修改已预置的具名 Agent 资源。 [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+
+### 每次发布自动获取 ACK 令牌
+
+发布脚本在镜像构建完成、受保护 main/test 提交复核后，重新通过 node01 IMDSv2 获取实例角色的 STS 凭据。随后调用 `DescribeClusterUserKubeconfig` 获取指定 ACK 集群的 15 分钟私网证书，用它为 `ns-applications/huahuo-agent-release` 创建两小时的 TokenRequest。脚本验证私网端点、令牌剩余有效期、实际 ServiceAccount 身份和 Deployment 读取权限，再原子替换 `/run/huahuo-agent-release/test-kubeconfig`。文件由 root 持有，权限 `0600`。旧文件缺失或过期时，仍从实例角色重新签发。 [ACK 临时 kubeconfig API](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/developer-reference/api-cs-2015-12-15-describeclusteruserkubeconfig)
+
+一次性接入由现有账号 `1472289886746775` 的授权管理员执行，应用发布期间复用这项授权。
+
+1. 对 `/opt/huahuo-agent-build/config.json` 中 `ramRoleName` 指定的现有实例角色，附加 `k8s/operations/test-agent-token-issuer-policy.json` 所示权限。该策略仅允许读取指定测试集群的 kubeconfig。实例原有 ACR 和调用记录权限继续由原策略管理。
+2. 在同一测试集群应用 `k8s/operations/test-agent-token-issuer.yaml`。在 ACK 授权页面，为上述 RAM 角色添加自定义角色 `huahuo-agent-token-issuer`，授权范围选择 namespace `ns-applications`。这项角色只允许为 `huahuo-agent-release` 创建令牌。ACK 的 GrantPermissions API 会覆盖目标主体的已有集群授权，使用 API 更新时先读取并保留已有条目。 [ACK 自定义授权](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/best-practices-of-authorization) · [GrantPermissions API](https://help.aliyun.com/en/ack/ack-managed-and-ack-dedicated/developer-reference/api-cs-2015-12-15-grantpermissions)
+3. 将审核后 main 的 `cloud-build-agent-image.sh` 安装到 node01 的 `/opt/huahuo-agent-build`，保持 root 所有、组和其他用户不可写。新增刷新脚本由主脚本从本次受保护 main 提交归档读取。云助手命令、GitHub OIDC 角色和应用 Pod 配置沿用现有接入。
+4. 用准确的已通过 CI 的 test SHA 触发一次发布，确认收到 `AGENT_RELEASE_RESULT`，并记录镜像摘要、rollout 和 Service 冒烟结果。
+
+临时 RAM kubeconfig、证书私钥和 TokenRequest 响应仅位于 `/run/huahuo-agent-release` 下权限 `0700` 的临时目录，退出时删除。刷新失败会保留旧发布文件并中止本次部署。回执使用 `CREDENTIAL_*` 区分云权限、配置、目标集群、签发和验证失败，使用 `K8S_*` 保留部署脚本的静态失败码。回执只包含受控错误码。撤销续签权限时，移除本次新增的实例角色策略与 ACK 自定义角色授权，并保留其他授权。
 
 需要人工恢复时，在能访问私网 API 的机器以已授权的身份部署已验摘要。发布前用 `pnpm release:review` 核对提交中的 `scripts/release/plan.json`，并以目标环境上一次成功运行的源码提交和摘要为基准。
 ```bash
