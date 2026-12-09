@@ -105,22 +105,24 @@ github_get "actions/workflows/agent-ci.yml/runs?branch=test&event=push&status=su
       and .path == ".github/workflows/agent-ci.yml" and .head_repository.full_name == $repository)
   ' >/dev/null
 
-phase=RAM_AUTH_FAILED
-metadata_curl=(curl --disable --fail --silent --noproxy '*' --proto '=http' --connect-timeout 2 --max-time 5 --max-filesize 65536)
-metadata_token=$("${metadata_curl[@]}" --request PUT --header 'X-aliyun-ecs-metadata-token-ttl-seconds: 60' "$metadata_api/api/token")
-[[ -n "$metadata_token" && ${#metadata_token} -le 4096 && ! "$metadata_token" =~ [[:cntrl:]] ]] || exit 1
-ram_credentials=$(printf 'X-aliyun-ecs-metadata-token: %s\n' "$metadata_token" |
-  "${metadata_curl[@]}" --header @- "$metadata_api/meta-data/ram/security-credentials/$ram_role")
-unset metadata_token
-jq -e '
-  def credential: type == "string" and length > 0 and (test("[\r\n\u0000]") | not);
-  .Code == "Success" and (.Expiration | fromdateiso8601 > now)
-  and (.AccessKeyId | credential) and (.AccessKeySecret | credential) and (.SecurityToken | credential)
-' <<< "$ram_credentials" >/dev/null
-access_key_id=$(jq -r '.AccessKeyId' <<< "$ram_credentials")
-access_key_secret=$(jq -r '.AccessKeySecret' <<< "$ram_credentials")
-security_token=$(jq -r '.SecurityToken' <<< "$ram_credentials")
-unset ram_credentials
+load_ram_role_credentials() {
+  phase=RAM_AUTH_FAILED
+  local metadata_token ram_credentials
+  local metadata_curl=(curl --disable --fail --silent --noproxy '*' --proto '=http' --connect-timeout 2 --max-time 5 --max-filesize 65536)
+  metadata_token=$("${metadata_curl[@]}" --request PUT --header 'X-aliyun-ecs-metadata-token-ttl-seconds: 60' "$metadata_api/api/token")
+  [[ -n "$metadata_token" && ${#metadata_token} -le 4096 && ! "$metadata_token" =~ [[:cntrl:]] ]] || exit 1
+  ram_credentials=$(printf 'X-aliyun-ecs-metadata-token: %s\n' "$metadata_token" |
+    "${metadata_curl[@]}" --header @- "$metadata_api/meta-data/ram/security-credentials/$ram_role")
+  jq -e '
+    def credential: type == "string" and length > 0 and (test("[\r\n\u0000]") | not);
+    .Code == "Success" and (.Expiration | fromdateiso8601 > now)
+    and (.AccessKeyId | credential) and (.AccessKeySecret | credential) and (.SecurityToken | credential)
+  ' <<< "$ram_credentials" >/dev/null
+  access_key_id=$(jq -r '.AccessKeyId' <<< "$ram_credentials")
+  access_key_secret=$(jq -r '.AccessKeySecret' <<< "$ram_credentials")
+  security_token=$(jq -r '.SecurityToken' <<< "$ram_credentials")
+}
+load_ram_role_credentials
 
 phase=INVOCATION_NOT_VERIFIED
 invocation_tags=$(with_ram_role timeout --kill-after=5s 15s "$aliyun_cli" ecs DescribeInvocations \
@@ -182,16 +184,34 @@ if [[ -n "$control" ]]; then
     "https://github.com/$repository.git" refs/heads/main
   [[ "$(git -C "$work/git" rev-parse FETCH_HEAD)" == "$control" ]] || exit 1
   mkdir "$work/control"
-  git -C "$work/git" archive "$control" scripts/kubernetes/deploy.sh k8s | tar -x -C "$work/control"
+  git -C "$work/git" archive "$control" scripts/kubernetes/deploy.sh scripts/kubernetes/refresh-test-credentials.sh k8s | tar -x -C "$work/control"
+
+  phase=CREDENTIAL_INPUT_INVALID
+  root_owned /run
+  if [[ -e /run/huahuo-agent-release || -L /run/huahuo-agent-release ]]; then
+    [[ -d /run/huahuo-agent-release ]] && root_owned /run/huahuo-agent-release
+  else
+    install -d -m 0700 /run/huahuo-agent-release
+  fi
+  kubeconfig=/run/huahuo-agent-release/test-kubeconfig
+  if [[ -e "$kubeconfig" || -L "$kubeconfig" ]]; then root_owned "$kubeconfig"; fi
+  load_ram_role_credentials
+  phase=CREDENTIAL_REFRESH_FAILED
+  if ! refresh_result=$(PATH="$aliyun_path" with_ram_role timeout --kill-after=5s 110s /bin/bash \
+    "$work/control/scripts/kubernetes/refresh-test-credentials.sh" "$region" c9a2fc630daa742ee85b5d0e2e7bbbaac "$kubeconfig" 2>&1); then
+    if [[ "$refresh_result" =~ ^AGENT_CREDENTIAL_[A-Z_]+$ ]]; then phase=${refresh_result#AGENT_}; fi
+    exit 1
+  fi
+  unset access_key_id access_key_secret security_token
+  [[ "$refresh_result" == AGENT_TEST_CREDENTIAL_REFRESHED ]]
 
   phase=TEST_ROLLOUT_FAILED
-  kubeconfig=/run/huahuo-agent-release/test-kubeconfig
-  root_owned "$kubeconfig"
-  [[ $(kubectl --kubeconfig="$kubeconfig" --context=huahuo-agent-test config view --minify \
-    -o jsonpath='{.clusters[0].cluster.server}') == \
-    https://nlb-l54zc5eubobvslm0cu.cn-beijing.nlb.aliyuncsslb.com:6443 ]]
-  KUBECONFIG="$kubeconfig" AGENT_K8S_CONTEXT=huahuo-agent-test AGENT_K8S_NAMESPACE=ns-applications \
+  if ! deploy_result=$(KUBECONFIG="$kubeconfig" AGENT_K8S_CONTEXT=huahuo-agent-test AGENT_K8S_NAMESPACE=ns-applications \
     AGENT_IMAGE_REPOSITORY="$image_repository" AGENT_K8S_SERVICE_SMOKE=true \
-    /bin/bash "$work/control/scripts/kubernetes/deploy.sh" test "$digest" >/dev/null
+    /bin/bash "$work/control/scripts/kubernetes/deploy.sh" test "$digest" 2>&1); then
+    deploy_error=${deploy_result##*$'\n'}
+    if [[ "$deploy_error" =~ ^AGENT_K8S_[A-Z_]+$ ]]; then phase=${deploy_error#AGENT_}; fi
+    exit 1
+  fi
   receipt=AGENT_RELEASE_RESULT
 fi

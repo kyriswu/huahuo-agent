@@ -77,6 +77,8 @@ describe('fixed Cloud Assistant Agent build', () => {
     [{ CommandId: 'c-other' }, 'RESULT_MISMATCH'],
     [{ InvocationStatus: 'Failed', ExitCode: 1 }, 'BUILD_FAILED'],
     [{ InvocationStatus: 'Failed', ExitCode: 1, Output: 'AGENT_BUILD_ERROR ACR_AUTH_FAILED\n' }, 'REMOTE_ACR_AUTH_FAILED'],
+    [{ InvocationStatus: 'Failed', ExitCode: 1, Output: 'AGENT_BUILD_ERROR CREDENTIAL_CLOUD_ACCESS_FAILED\n' }, 'REMOTE_CREDENTIAL_CLOUD_ACCESS_FAILED'],
+    [{ InvocationStatus: 'Failed', ExitCode: 1, Output: 'AGENT_BUILD_ERROR K8S_ROLLOUT_FAILED\n' }, 'REMOTE_K8S_ROLLOUT_FAILED'],
     [{ Dropped: 1 }, 'OUTPUT_INVALID'],
     [{ Output: validResult.Output.repeat(2) }, 'OUTPUT_INVALID'],
     [{ Output: `AGENT_BUILD_RESULT registry.example.com/wrong/repo ${source} ${digest}\n` }, 'REPOSITORY_MISMATCH'],
