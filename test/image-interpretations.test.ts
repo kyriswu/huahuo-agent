@@ -23,6 +23,8 @@ describe('stateless single-image model adapter', () => {
       expect(request.url).toMatch(/^https:\/\/api\.deepseek\.com\/(?:v1\/)?chat\/completions$/u);
       expect(request.method).toBe('POST');
       const body = await request.json();
+      expect(body).not.toHaveProperty('max_tokens');
+      expect(body).not.toHaveProperty('max_completion_tokens');
       expect(body).toMatchObject({ model: 'deepseek-flash', messages: [
         { role: 'system', content: expect.stringContaining(input.prompt) },
         { role: 'user', content: [
