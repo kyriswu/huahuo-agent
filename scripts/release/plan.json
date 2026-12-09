@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261208-agent-mastra-187",
-  "baseRevision": "72d838d2ef03903806636241fceb1408da968605",
+  "id": "20261209-agent-remove-output-token-caps",
+  "baseRevision": "bb537954aa8a100542fff89f1e29f08997e05659",
   "services": [
     "agent"
   ],
