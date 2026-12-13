@@ -23,8 +23,11 @@ try{
  const request=(path,withIdentity=true)=>fetch(base+path,{headers:withIdentity?headers:{},redirect:'manual',signal:AbortSignal.timeout(4000)});
  assert.equal((await request('/api/agents',false)).status,401);
  const api=await request('/api/agents');assert.equal(api.status,200);
- const agentList=JSON.stringify(await api.json());
- for(const id of ['huox','deep-positioning'])assert(agentList.includes(id),'AGENT_MISSING_FROM_BUILT_STUDIO');
+ const agentList=await api.json();
+ const specialists=['language-style','topic-recommendation','personal-ip','marketing','vlog-design','creative-refinement','video-analysis','content-sources','personal-inquiry'];
+ for(const id of ['huox','deep-positioning',...specialists]) assert.equal(agentList[id]?.id,id,'AGENT_MISSING_FROM_BUILT_STUDIO');
+ assert.deepEqual(Object.keys(agentList.huox.agents).sort(),specialists.sort());
+ assert.deepEqual(Object.keys(agentList['deep-positioning'].agents),[]);
  if (production) {
   const html=await readFile(`${root}/.mastra/output/studio/index.html`,'utf8');
   const asset=/<script type="module"[^>]*src="\.\/([^"]+)"/.exec(html)?.[1];assert(asset,'STUDIO_ASSET_MISSING');

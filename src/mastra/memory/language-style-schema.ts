@@ -32,7 +32,7 @@ export const languageStyleSourceSchema = z.object({
 });
 
 const backgroundNote = z.object({
-  content: nonEmpty.describe('仅记录会影响用语选择且有依据的经验、概念熟悉度或交流环境；不推断阶层、学历或永久口吻。'),
+  content: nonEmpty.describe('仅记录有来源且影响表达的经验、概念熟悉度、解释深度、推理习惯、明确认领的思想资源或交流环境；不推断阶层、学历或永久口吻。'),
   sourceIds,
   scope: nonEmpty.optional().describe('该背景理解的真实适用范围，未知不补造。'),
 });

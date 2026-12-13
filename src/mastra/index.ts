@@ -5,6 +5,7 @@ import { PostgresStore } from '@mastra/pg';
 import { weatherAgent } from './agents/weather-agent.ts';
 import { huoxAgent } from './agents/huox.ts';
 import { deepPositioningAgent } from './agents/deep-positioning.ts';
+import { creativeAgents } from './agents/creative-agents.ts';
 import { mastraConfig } from './config.ts';
 import { chatgptOpenAIGateway } from './gateways/chatgpt-openai-gateway.ts';
 import { weatherWorkflow } from './workflows/weather-workflow.ts';
@@ -65,7 +66,7 @@ export const mastra = new Mastra({
     apiRoutes: [...studioGateway.routes, createAiTemplateRoute(), createImageInterpretationRoute()],
     middleware: [createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production'), traceMiddleware, studioGateway.middleware, huahuoAuthMiddleware],
   },
-  agents: { huoxAgent, weatherAgent, deepPositioningAgent },
+  agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
   tools: { huahuoRagQueryTool, weatherTool, ...deepseekWebTools },
   gateways: { chatgptOpenAI: chatgptOpenAIGateway },
   workflows: { weatherWorkflow },
