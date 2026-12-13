@@ -93,8 +93,9 @@ personal inquiry. It is registered only at the service root.
 
 The service ships all 15 distinct method packages under `skills/`, including
 `an-deep-positioning`. HuoX uses each specialist's description for dispatch.
-Its native delegation passes the current user message, including media, plus
-the task-specific prompt. Each specialist resumes its own thread within the
+HuoX sends each specialist a task prompt containing its authorized source text.
+A numbered attachment marker such as `[附件1]` selects media from the current
+user turn. Each specialist resumes its own thread within the
 parent conversation and uses the parent's resolved user identity. A new
 HuoX conversation starts separate specialist threads. Unadopted inquiry
 results stay within the inquiry task. Publishing tasks consume only material
@@ -105,8 +106,15 @@ refinement uses for standalone opening work. Selling-point development and
 marketing can each start independently. Producers read the permitted portion
 of a supplied positioning report. A writer can use `readLanguageStyle` for
 permitted publishing copy. Within refinement, this applies to situation
-dialogue. Opening, props, uplift, Vlog, inquiry, and video diagnosis use their
+dialogue after loading the situation skill in the current turn. Other refinement
+methods cannot read a previous style tool result. Opening, props, uplift, Vlog,
+inquiry, and video diagnosis use their
 own expression and evidence rules.
+
+The HuoX stream reports the selected specialist, nested tool names, skill paths,
+parent answer, token usage and finish reason. The native stream projection omits
+child transcripts and repeated step payloads. Truncated replies are labeled as
+partial drafts for continuation.
 
 The 1201 project rules and professional references ship in the existing
 Docker skills layer. Specialists load their skill and supporting material
@@ -306,6 +314,8 @@ agents are not enabled. See the [official Editor guide](https://mastra.ai/docs/s
 Agents default to `deepseek/deepseek-v4-flash` with `MODEL_PROVIDER=deepseek`.
 Set `DEEPSEEK_API_KEY` and `DEEPSEEK_MODEL` (default `deepseek-v4-flash`);
 the existing DeepSeek key also serves the shared Search/Fetch tools.
+If the shell exports an older key, run `env -u DEEPSEEK_API_KEY pnpm dev` from
+the checkout with the project’s local `.env` to use that credential for this process.
 
 The official OpenAI provider remains available with `MODEL_PROVIDER=openai`:
 configure `OPENAI_API_KEY` and `OPENAI_MODEL` (default `gpt-6.1-sol`).

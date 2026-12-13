@@ -59,7 +59,7 @@ type ChatRequest = {
 };
 type ModelToolCall = { name: string; input: unknown };
 
-function completion(request: ChatRequest, call: ModelToolCall | undefined, sequence: number, answer = '创作工具接入测试完成。'): Response {
+function completion(request: ChatRequest, call: ModelToolCall | undefined, sequence: number, answer = '创作工具接入测试完成。', stop = 'stop'): Response {
   const common = { id: `creative-skill-fixture-${sequence}`, created: 1, model: request.model };
   const message = call ? {
     role: 'assistant',
@@ -70,7 +70,7 @@ function completion(request: ChatRequest, call: ModelToolCall | undefined, seque
       function: { name: call.name, arguments: JSON.stringify(call.input) },
     }],
   } : { role: 'assistant', content: answer };
-  const finishReason = call ? 'tool_calls' : 'stop';
+  const finishReason = call ? 'tool_calls' : stop;
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
   if (!request.stream) return Response.json({
     ...common,
@@ -313,6 +313,10 @@ describe('1201 specialist routing', () => {
           expect(skill?.references).toContain('student-dialogue.md');
           const content = await readFile(join(skill!.path, 'SKILL.md'), 'utf8');
           expect(validateSkillContent({ content, directoryName: name }).valid, name).toBe(true);
+          if (['an-personal-ip', 'an-marketing', 'an-topic-recommendation', 'an-video-analysis'].includes(name)) {
+            expect(content).not.toContain('默认路径为 `positioning/定位报告.md`');
+            expect(content).toContain('原深度定位会话');
+          }
         }
       }
       const positioning = mastra.getAgentById('deep-positioning');
@@ -356,8 +360,8 @@ describe('1201 specialist routing', () => {
       for (const [turn, id] of visits.entries()) {
         const method = routes[id][0];
         const requests: ChatRequest[] = [];
-        const prompt = '执行本轮选择的专业方法';
         const current = 'CURRENT_INPUT_' + id;
+        const prompt = '执行以下指定任务：' + current + (id === 'video-analysis' ? ' [附件1]' : '');
         const answer = '完整交付_' + id + '_' + turn;
         const actions: Array<ModelToolCall | undefined> = [
           // A real supervisor suggested too few steps to read the skill and answer.
@@ -369,7 +373,8 @@ describe('1201 specialist routing', () => {
           memory: { languageStyleProfile: { authorAndScope: profile + '_updated' } },
         } });
         if (id === 'personal-ip') actions.push({ name: 'readLanguageStyle', input: {} });
-        actions.push({ name: 'skill_read', input: { skillName: method, path: 'references/creation-handoff.md' } });
+        const reference = id === 'personal-inquiry' ? 'references/exploration-method.md' : 'references/creation-handoff.md';
+        actions.push({ name: 'skill_read', input: { skillName: method, path: reference } });
         actions.push(undefined, undefined);
         const frame = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlDEAAAAASUVORK5CYII=';
         vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -387,7 +392,7 @@ describe('1201 specialist routing', () => {
           ? await huoxAgent.stream([{ role: 'user', content: [
             { type: 'text', text: current }, { type: 'image', image: 'data:image/png;base64,' + frame, mimeType: 'image/png' },
           ] }], options)
-          : await huoxAgent.generate(current, options);
+          : await huoxAgent.generate(current + '。仅供私人探索：PRIVATE_CASE_' + turn, options);
         expect(await response.text, id).toBe(answer);
         expect(actions, id).toHaveLength(0);
         const parentTools = requests[0].tools!.map(tool => tool.function.name);
@@ -402,6 +407,11 @@ describe('1201 specialist routing', () => {
           expect(messageText(requests[1])).not.toContain('完整交付_personal-inquiry_0');
         }
         expect(messageText(requests[1])).toContain(current);
+        expect(messageText(requests[1])).not.toContain('PRIVATE_CASE_');
+        // Assert the actual file was delivered to the child model, not just that
+        // skill_read ran. Native tools can report a missing file as a result.
+        const referenceHeading = (await readFile(join('skills', method, reference), 'utf8')).split('\n')[0];
+        expect(JSON.stringify(requests.at(-2)!.messages.at(-1))).toContain(referenceHeading);
         if (id === 'video-analysis') {
           expect(messageText(requests[0]), 'HuoX receives the supplied frame').toContain(frame);
           expect(messageText(requests[1]), 'video specialist receives the supplied frame').toContain(frame);
@@ -420,6 +430,65 @@ describe('1201 specialist routing', () => {
         }
       }
       expect(await memory.getResourceById({ resourceId: otherUser })).toBeNull();
+      const options = { requestContext: context, memory: { resource: userId, thread: 'mixed-tasks' }, modelSettings: { maxRetries: 0 } };
+      const requests: ChatRequest[] = [];
+      const actions: Array<ModelToolCall | undefined> = [];
+      const frame = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlDEAAAAASUVORK5CYII=';
+      let truncate = false;
+      vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+        const request = new Request(input, init);
+        if (request.url.startsWith('data:image/')) return new Response(Buffer.from(frame, 'base64'), { headers: { 'content-type': 'image/png' } });
+        if (request.url !== 'http://127.0.0.1:44116/v1/chat/completions') throw Error('Unexpected routing request');
+        const body = await request.json() as ChatRequest;
+        requests.push(body);
+        const child = body.tools?.some(t => t.function.name === 'skill');
+        return completion(body, actions.shift(), ++sequence, child ? '子任务正文' : '本轮回复', truncate && child ? 'length' : 'stop');
+      }));
+      const delegate = (id: string, prompt: string): ModelToolCall => ({ name: 'agent-' + id, input: { prompt } });
+      const skill = (name: string): ModelToolCall => ({ name: 'skill', input: { name } });
+      actions.push(delegate('creative-refinement', '只做情境设计，给这句台词找合适场景'), skill('an-situation-design'),
+        { name: 'readLanguageStyle', input: {} }, undefined, undefined);
+      const first = await huoxAgent.stream([{ role: 'user', content: [
+        { type: 'text', text: '附件和 PRIVATE_EXPERIENCE 只用于个人课题。另外只做情境设计。' },
+        { type: 'image', image: 'data:image/png;base64,' + frame, mimeType: 'image/png' },
+      ] }], options);
+      const events = [];
+      for await (const chunk of first.fullStream) events.push(chunk);
+      expect(await first.text).toBe('本轮回复');
+      expect(actions).toHaveLength(0);
+      expect(requests[1].tools?.map(t => t.function.name)).not.toContain('readLanguageStyle');
+      expect(requests[2].tools?.map(t => t.function.name)).toContain('readLanguageStyle');
+      expect(messageText(requests[3])).toContain(profile);
+      for (const request of requests.slice(1,-1)) {
+        expect(messageText(request)).not.toContain('PRIVATE_EXPERIENCE');
+        expect(messageText(request)).not.toContain(frame);
+      }
+      const wire = JSON.stringify(events);
+      expect(wire).toContain('an-situation-design');
+      expect(wire).not.toContain(profile);
+      expect(wire).not.toContain('PRIVATE_EXPERIENCE');
+      expect(wire).not.toContain('# 情境设计');
+      expect(events.at(-1)).toMatchObject({ type: 'finish', payload: { stepResult: { reason: 'stop' } } });
+
+      requests.length = 0;
+      actions.push(delegate('creative-refinement', '继续同一份稿，只做道具设计'), skill('an-prop-design'), undefined, undefined);
+      await huoxAgent.generate('改用道具设计', options);
+      for (const request of requests.slice(1,-1)) {
+        expect(messageText(request)).not.toContain(profile);
+        expect(request.tools?.map(t => t.function.name)).not.toContain('readLanguageStyle');
+      }
+
+      truncate = true;
+      for (const mode of ['stream','generate'] as const) {
+        requests.length = 0;
+        actions.push(delegate('marketing', '写完整获客稿'), undefined, undefined);
+        const run = await huoxAgent[mode]('请写完整获客稿', options);
+        expect(await run.text).toBe('本轮回复');
+        const result = JSON.stringify(requests.at(-1)!.messages.at(-1));
+        expect(result).toContain('已截断');
+        expect(result).toContain('子任务正文');
+        expect(actions).toHaveLength(0);
+      }
     } finally {
       await mastra.shutdown();
     }
