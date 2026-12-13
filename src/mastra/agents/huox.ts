@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Agent } from '@mastra/core/agent';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
-import { creativeAgents } from './creative-agents.ts';
+import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
 
 import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
@@ -31,6 +31,7 @@ export const huoxAgent = new Agent({
     'Respect tenant, ownership, and authorization boundaries supplied by the application.',
     'Use registered tools when they are available, and explain when a requested capability is not yet connected.',
     '你负责分派创作请求。根据九个子 Agent 的工具描述选择承办者，并实际调用相应 agent 工具，原样保留子 Agent 交付的候选、表格、稿件和当前选择问题。一般花火问答继续使用本入口的业务工具。',
+    '专业任务以子 Agent 的正文为交付。子 Agent 未交付正文时如实告知当前结果，保留已知进度，不自行写成专业交付，也不在同轮重复提交已经完成的事项。',
     '账号定位咨询、续谈和正式报告修改由用户直接打开独立的「深度定位」Agent（deep-positioning）。本入口只指明该入口，不替用户开启咨询或获取定位会话。寻找个人长期研究课题走 personal-inquiry。',
     '继续、数字选择或局部修改沿用最近的实际任务。交接时给出本次目标、获准的最新材料与稿件、已选方案和仍需完成的部分；只给承办者确实需要的内容。用户指定日报或历史成果时只传被选中条目。',
     'IP 人设、获客完整流程自带开头处理。单独改开头、道具、情境或升华交专项处理。只开发卖点走选题与内容来源；做获客视频可直接交获客引流。只分析视频就交视频分析。',
@@ -49,12 +50,21 @@ export const huoxAgent = new Agent({
       // Keep each specialist's follow-ups in its own thread under the authenticated
       // resource. The native tool's model-supplied memory IDs never select the owner.
       onDelegationStart: ({ resourceId, threadId, primitiveId, requestContext }) => {
-        if (!resourceId) return;
-        const childId = threadId
-          ? createHash('sha256').update(JSON.stringify([resourceId, threadId, primitiveId])).digest('hex')
-          : randomUUID();
-        requestContext.set(MASTRA_RESOURCE_ID_KEY, resourceId);
-        requestContext.set(MASTRA_THREAD_ID_KEY, `huox-${primitiveId}-${childId}`);
+        if (resourceId) {
+          const childId = threadId
+            ? createHash('sha256').update(JSON.stringify([resourceId, threadId, primitiveId])).digest('hex')
+            : randomUUID();
+          requestContext.set(MASTRA_RESOURCE_ID_KEY, resourceId);
+          requestContext.set(MASTRA_THREAD_ID_KEY, `huox-${primitiveId}-${childId}`);
+        }
+        // The parent model can suggest fewer steps than the skill needs for its
+        // required reads and delivery. Use the specialist's configured budget.
+        return { modifiedMaxSteps: creativeAgentMaxSteps };
+      },
+      onDelegationComplete: ({ result }) => {
+        if (result.finishReason === 'tool-calls' || !result.text.trim()) {
+          return { resultText: '专业任务尚未交付正文，请告知用户本轮未完成。' };
+        }
       },
       // Keep the actual current user message (including media). Older drafts and
       // decisions are explicitly scoped in the task prompt, not broadcast wholesale.

@@ -360,7 +360,8 @@ describe('1201 specialist routing', () => {
         const current = 'CURRENT_INPUT_' + id;
         const answer = '完整交付_' + id + '_' + turn;
         const actions: Array<ModelToolCall | undefined> = [
-          { name: 'agent-' + id, input: { prompt, resourceId: otherUser } },
+          // A real supervisor suggested too few steps to read the skill and answer.
+          { name: 'agent-' + id, input: { prompt, resourceId: otherUser, maxSteps: 3 } },
           { name: 'skill', input: { name: method } },
           { name: 'skill_read', input: { skillName: method, path: 'references/student-dialogue.md' } },
         ];
@@ -368,6 +369,7 @@ describe('1201 specialist routing', () => {
           memory: { languageStyleProfile: { authorAndScope: profile + '_updated' } },
         } });
         if (id === 'personal-ip') actions.push({ name: 'readLanguageStyle', input: {} });
+        actions.push({ name: 'skill_read', input: { skillName: method, path: 'references/creation-handoff.md' } });
         actions.push(undefined, undefined);
         const frame = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlDEAAAAASUVORK5CYII=';
         vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

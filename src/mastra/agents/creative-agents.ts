@@ -35,6 +35,8 @@ const chatMemory = {
   generateTitle: mastraConfig.memoryGenerateTitle,
 };
 
+export const creativeAgentMaxSteps = 40;
+
 type Specialist = Pick<AgentConfig, 'id' | 'name' | 'description' | 'tools' | 'memory'> & {
   methods: string[];
   task: string;
@@ -55,7 +57,7 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
       const thread = requestContext.get(MASTRA_THREAD_ID_KEY);
       const resource = requestContext.get(MASTRA_RESOURCE_ID_KEY);
       return {
-        maxSteps: 40,
+        maxSteps: creativeAgentMaxSteps,
         ...(typeof thread === 'string' && typeof resource === 'string'
           ? { memory: { thread, resource, options: chatMemory } } : {}),
       };
