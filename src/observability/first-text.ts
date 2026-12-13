@@ -1,6 +1,7 @@
 import type { Processor, ProcessInputArgs, ProcessOutputStreamArgs } from '@mastra/core/processors';
 import { SpanType, type AnySpan } from '@mastra/core/observability';
 import { agentMetrics, observeSafely, type AgentMetrics } from './metrics.js';
+import { agentLabel } from './labels.js';
 
 function runSpan(args: ProcessInputArgs | ProcessOutputStreamArgs): AnySpan | undefined {
   let span = args.tracingContext?.currentSpan;
@@ -8,7 +9,8 @@ function runSpan(args: ProcessInputArgs | ProcessOutputStreamArgs): AnySpan | un
   return undefined;
 }
 /** Native passthrough observer, retaining only timestamp/flag in per-request processor state. */
-export function firstTextProcessor(agent: 'huox' | 'weather-agent' | 'deep-positioning', metrics: AgentMetrics = agentMetrics) {
+export function firstTextProcessor(agentId: string, metrics: AgentMetrics = agentMetrics) {
+  const agent = agentLabel(agentId);
   return {
     id: 'huahuo-first-text',
     processInput(args: ProcessInputArgs) {

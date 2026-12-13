@@ -52,7 +52,7 @@ Report database persistence only after a successful Server write. Retrying an
 identical submission should be idempotent.
 
 Previously stored Resource positioning is retained for review and potential
-migration. HuoX projects only its language-style fields into model context.
+migration. Only the language-style specialist projects the style and learning fields into its model context.
 Earlier positioning drafts and progress are not automatically loaded into the
 new consultation thread or submitted as finalized reports.
 
@@ -78,62 +78,57 @@ for the same consultation in the product entry point so simultaneous edits do
 not overwrite each other. The model tool validates its schema. Direct callers
 should validate programmatic and HTTP writes with the matching Agent schema.
 
-## Creative skills
+## Creative agents and the 1201 skills
 
-HuoX registers four additional native filesystem skills from the supplied
-package. Their complete professional methods, examples, and supporting
-references are bundled under `skills/`; the entry instructions route to the
-matching skill and require its Mastra runtime protocol before applying it.
-No workspace, shell, Python process, extra provider, or external MCP service
-is needed. Docker copies all six skill directories into `/app/skills`.
+HuoX delegates creative tasks with Mastra's native subagent tools. All nine
+specialists also have direct Agent endpoints. The separate `deep-positioning`
+Agent owns its consultation thread, 13-section report, and report preparation
+tool. The IP method’s upstream fallback consultation is excluded from this host.
+Users enter positioning directly, including a request to adopt a
+personal inquiry. It is registered only at the service root.
 
-| Skill | Default delivery and selection | Positioning use |
+| Agent ID | Skill packages | Main deliverable |
 | --- | --- | --- |
-| `an-opening-design` / 开头处理 | Sixteen methods in the original order, three candidates each: 48 total, with a separate two-column table per method. Standalone delivery stops after the candidates; full-draft integration follows the user's request or the skill's explicit full-workflow contract. | Audience-related material only. |
-| `an-content-uplift` / 内容升华 | Offer rational lines, deeper theoretical explanations, and emotional lines at their actual insertion points. After selection, integrate only the selected changes into the latest complete draft. | Audience-related material only. |
-| `an-situation-design` / 情境设计 | Four situations: two addressing the camera/audience, two interacting with people or events while a third party records. Compare audiences and tradeoffs, invite selection, then integrate the selected situation into the complete draft. | Relevant positioning; effective style for its spoken copy, supplied material, and current requirements. |
-| `an-prop-design` / 道具设计 | Three metaphor props, three carrier props, and three preparation props: nine total. Explain presentation, relevance, strengths, and limitations for each; invite selection, then integrate into the complete draft. | Audience-related material only. |
+| `language-style` | `an-language-style` | Author profile, learning, or targeted style edit |
+| `topic-recommendation` | `an-topic-recommendation` | Sourced daily topics across the three pools |
+| `personal-ip` | `an-personal-ip`, `an-opening-design` | Seven-stage personal IP video script |
+| `marketing` | `an-marketing`, `an-opening-design` | Eight-stage marketing video script |
+| `vlog-design` | `an-vlog-design` | Scene plans, selected storyboard, and music references |
+| `creative-refinement` | `an-opening-design`, `an-prop-design`, `an-situation-design`, `an-content-uplift` | One requested operation on the current draft |
+| `video-analysis` | `an-video-analysis` | Diagnosis grounded in the supplied footage, frames, sound, or transcript |
+| `content-sources` | `an-benchmark-rewrite`, `an-content-fission`, `an-product-selling-points` | A rewritten script, distinct extensions of a source, or selling-point report |
+| `personal-inquiry` | `an-personal-inquiry` | Independent research topic, candidates, and exploration questions |
 
-For the three audience-only skills, the source protocol permits audience
-information in `coreAudience`, `audienceNeeds`, `coreValue`,
-`personaAndRelationship`, and `boundariesAndOpenQuestions`; only their relevant
-audience portions may be used. The active skill applies the limits to
-authorized positioning material supplied in the conversation. The business
-report lookup can be connected after Server supports it.
+The service ships all 15 distinct method packages under `skills/`, including
+`an-deep-positioning`. HuoX uses each specialist's description for dispatch.
+Its native delegation passes the current user message, including media, plus
+the task-specific prompt. Each specialist resumes its own thread within the
+parent conversation and uses the parent's resolved user identity. A new
+HuoX conversation starts separate specialist threads. Unadopted inquiry
+results stay within the inquiry task. Publishing tasks consume only material
+the user has authorized for the current work.
 
-Usable current material is sufficient: missing positioning or style does not
-force a new positioning interview. Reuse the newest draft and clear selection
-from the conversation, respect requested local changes, and preserve the
-author's meaning, facts, conditions, and expression strength. A creative choice
-does not become a permanent preference or positioning decision. The original
-opening workflow's two modes are preserved as a calling contract; the broader
-IP/marketing workflow agents themselves are not installed by these skills.
+IP stage seven and marketing stage eight load the same opening method that
+refinement uses for standalone opening work. Selling-point development and
+marketing can each start independently. Producers read the permitted portion
+of a supplied positioning report. A writer can use `readLanguageStyle` for
+permitted publishing copy. Within refinement, this applies to situation
+dialogue. Opening, props, uplift, Vlog, inquiry, and video diagnosis use their
+own expression and evidence rules.
 
-Opening, uplift, and props do not propose or perform profile maintenance.
-Situation design can identify a long-term positioning change and direct the
-user to the existing deep positioning consultation to review it.
-Situation design can also use the saved effective style within its spoken-copy
-scope. An authorized long-term style correction follows the language-style
-skill's learning protocol; a selected situation or generated draft does not
-automatically authorize learning. Provided material and current requirements
-take precedence within their actual scope.
-Drafts are delivered in the conversation; no draft file or business-content
-save API is connected. The skills must not claim such a save occurred.
-
-Each `references/mastra-runtime.md` documents the host adaptations and the
-source files describe their original professional provenance. The regression
-checks native discovery/loading, reference integrity, preserved method
-content, and memory integration using a simulated model. It does not establish
-that a real model follows every candidate count, adoption rule, or writing
-quality requirement:
-
-```bash
-pnpm exec vitest run test/creative-skills.test.ts test/positioning-memory.test.ts
-```
+The 1201 project rules and professional references ship in the existing
+Docker skills layer. Specialists load their skill and supporting material
+on demand. The shared dialogue and handoff sections of the project rules
+are loaded for all creative specialists. Web-enabled tasks use the existing
+Search and Fetch tools. Video analysis is limited to media available to the
+configured model or text actually supplied. Hosted runs deliver work in chat.
+Original WorkBuddy project paths and Python helpers describe its local host.
+A file archive, cross-issue topic ledger, or saved final report is claimed
+only when a connected storage tool has performed that operation.
 
 ## Language style and resource memory
 
-`skills/an-language-style` is registered on HuoX for profile building,
+`skills/an-language-style` is registered on the language-style Agent for profile building,
 continued learning, preference correction/deactivation, checking saved
 evidence, and explicit style writing/editing. It uses the original package's
 learning, application, source classification, and meaning-preservation
@@ -171,19 +166,15 @@ is reported.
 
 Saving uses native `updateWorkingMemory` with changed fields under `memory`.
 Objects merge; arrays replace completely, so updates must keep valid old
-sources and preferences. One user has one current style across HuoX threads.
-The two fields form HuoX's Resource Working Memory schema.
+sources and preferences. Direct and delegated language-style runs share the
+authenticated user's existing Resource Working Memory. The HuoX memory HTTP
+entry point still uses this schema for existing clients.
 
-The two style fields are a **logical separation**: Mastra injects the entire
-style profile and learning data, including source originals and learning
-records, each turn.
-They are not an on-demand archive or physically hidden context. Longer source
-material increases prompt size and model context use. Ordinary application
-is instructed to use the effective profile; learning and specific calibration
-use only relevant evidence. No separate source-retrieval service is added.
-Independent opening design, content uplift, and prop design continue to
-exclude saved personal style even when it is injected; explicit independent
-style edits and situation-design spoken copy follow their own allowed scope.
+The language-style Agent projects both style fields for learning and evidence
+review. The HuoX router receives chat history and exposes delegation tools.
+For eligible writing tasks the read-only style tool returns the effective
+profile of the authenticated author. Source texts, learning records, and
+legacy positioning fields stay out of that tool result.
 
 The Python store's deterministic SHA deduplication/evidence grouping,
 immutable snapshots, expected-hash conflict checks, automatic backup of manual

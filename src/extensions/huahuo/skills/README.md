@@ -1,12 +1,9 @@
 # Huahuo skills
 
-The active business skills live in the repository's `skills/` directory and
-use Mastra's native `skills` option. The `deep-positioning` Agent hosts deep
-positioning and uses Thread Working Memory for consultation progress and the
-report draft. HuoX hosts opening design, content uplift, situation design,
-prop design, and language style. It uses Resource Working Memory for
-language style and authorized learning evidence.
+The fifteen 1201 methods live in `skills/`. HuoX delegates creative requests
+to the nine agents in `src/mastra/agents/creative-agents.ts`. Deep positioning
+has its own service entry, consultation thread, and report tools. Language
+style owns the existing authenticated user's profile and learning records.
 
-Keep executable business integrations in the application/adapters boundaries;
-do not duplicate skill text or user data in this placeholder directory. See
-the root README for memory scope, creative workflows, and host adaptations.
+The [service README](../../../../README.md#creative-agents-and-the-1201-skills)
+lists the native Agent IDs, method packages, and host capabilities.
