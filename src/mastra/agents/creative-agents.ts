@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Agent, type AgentConfig } from '@mastra/core/agent';
 import { SkillsProcessor } from '@mastra/core/processors';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
-import { Memory } from '@mastra/memory';
+import { ConversationMemory } from '../memory/conversation-memory.ts';
 
 import { firstTextProcessor } from '../../observability/first-text.ts';
 import { mastraConfig } from '../config.ts';
@@ -50,7 +50,7 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
     skills: methods.map(method => './skills/' + method),
     tools,
     // Own memory keeps specialists from inheriting the supervisor's resource schema.
-    memory: memory ?? new Memory({ options: chatMemory }),
+    memory: memory ?? new ConversationMemory({ options: chatMemory }),
     // An explicit child memory option makes Mastra use the resolved request
     // context instead of stamping the delegated input with a synthetic owner.
     defaultOptions: ({ requestContext }) => {

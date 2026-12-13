@@ -21,40 +21,32 @@ decisions, evidence, and resume point) and `positioningReport` (the consultation
 draft and adoption state). Chat history is scoped to that thread. The model sees
 a recent message window plus this structured state.
 
-The product entry point should bind one thread to each authenticated user for
-this Agent, and pass it as `memory.thread` on every turn. Keep that binding on the
-server and reserve the thread for `deep-positioning`. Native Mastra endpoints
-validate user ownership. The product entry point provides the fixed thread
-and controls the memory options. Studio permits selecting threads for testing.
+Give each consultation a distinct thread ID and reuse that ID only to resume
+the same consultation. The authenticated resource ID establishes ownership.
+Deep positioning never loads or updates Resource Working Memory, including
+legacy positioning fields. New conversations carry a purpose marker to prevent
+HuoX and positioning from accidentally sharing a message history.
 
-A draft, early wrap-up, diagnosis, or quick consultation stays in the thread.
-After completing the skill's deep blueprint and confirming the thirteen-section
-report with the user, the Agent records its adoption and runs
-`preparePositioningReport`. It returns a structured tool result:
+`updateWorkingMemory` records progress and the current report in the thread.
+`preparePositioningReport` renders the accepted, thirteen-section final blueprint
+for display. Neither operation writes to the business database.
 
-```json
-{
-  "status": "ready",
-  "dimension": "deep_positioning",
-  "sourceThreadId": "<consultation thread ID>",
-  "markdown": "# 我的账号定位报告\n..."
-}
-```
+On an explicit request such as “帮我把这个深度定位的这个资料保存下来”, first
+save any approved report changes in the thread. In a separate step,
+`saveDeepPositioning({})` renders the saved sections, including partial drafts,
+and calls `POST /internal/v1/digital-twin/save` on `HUAHUO_SERVER_BASE_URL`.
+The Agent supplies trusted identity and the owned thread ID. The model cannot
+choose a user, dimension, thread or Markdown payload. Only the current report
+and its sources are sent. The consultation state and message history stay local.
 
-The tool checks the authenticated thread owner and the saved final report and
-consultation states. It renders all thirteen Markdown sections from the saved
-text. An incomplete or unconfirmed report returns `not_ready`.
-The business database handoff is pending a Server integration. The Server can
-consume the tool result from its authenticated Agent run and save the Markdown
-under the user's `deep_positioning` digital twin dimension. A proposed record
-uses `(user_id, dimension)`, `markdown`, `source_thread_id`, `version`, and timestamps.
-Report database persistence only after a successful Server write. Retrying an
-identical submission should be idempotent.
-
-Previously stored Resource positioning is retained for review and potential
-migration. Only the language-style specialist projects the style and learning fields into its model context.
-Earlier positioning drafts and progress are not automatically loaded into the
-new consultation thread or submitted as finalized reports.
+Server migration 0043 and the internal routes must be available first. An
+explicit save replaces the user's current `deep_positioning` Markdown, leaving
+`language_style` intact. Identical retries from the same thread keep the version.
+Only `saved` confirms persistence. On `unconfirmed`, the server outcome is unknown.
+For `request_required`, ask for an explicit save instruction. For `not_ready`,
+first complete the requested report material in the current thread.
+The Server's dimension-specific read API is available for future consumers.
+No profile is automatically injected into a new consultation or HuoX.
 
 ## Working Memory API
 

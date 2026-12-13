@@ -1,5 +1,5 @@
 import { Agent } from '@mastra/core/agent';
-import { Memory } from '@mastra/memory';
+import { ConversationMemory } from '../memory/conversation-memory.ts';
 
 import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
@@ -15,7 +15,7 @@ export const weatherAgent = new Agent({
   model: agentModel,
   inputProcessors: [telemetryProcessor],
   outputProcessors: [telemetryProcessor],
-  memory: new Memory({
+  memory: new ConversationMemory({
     options: {
       lastMessages: mastraConfig.memoryLastMessages,
       generateTitle: mastraConfig.memoryGenerateTitle,

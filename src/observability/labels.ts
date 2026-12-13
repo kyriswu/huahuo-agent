@@ -27,5 +27,5 @@ export const operationLabel = (value: unknown) => label(value, new Set(['rag.que
 const publicPrefix=(process.env.HUAHUO_AGENT_PUBLIC_PATH||'/agent').replace(/\/$/u,'');
 export function normalizedAgentPath(path:string){return publicPrefix&&(path===publicPrefix||path.startsWith(`${publicPrefix}/`))?path.slice(publicPrefix.length)||'/':path;}
 export function serverOperation(path: string): string {
-  return ({'/internal/v1/rag/query':'rag.query','/api/v1/auth/sms-code':'auth.sms_code','/api/v1/auth/login':'auth.login'} as Record<string,string>)[path] ?? 'other';
+  return ({'/internal/v1/digital-twin/save':'digital_twin.save','/internal/v1/rag/query':'rag.query','/api/v1/auth/sms-code':'auth.sms_code','/api/v1/auth/login':'auth.login'} as Record<string,string>)[path] ?? 'other';
 }
