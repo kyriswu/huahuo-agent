@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { compactHuoxStream } from './huox-stream.ts';
 import { Agent } from '@mastra/core/agent';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
 import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
@@ -34,6 +35,7 @@ export const huoxAgent = new Agent({
     '专业任务以子 Agent 的正文为交付。子 Agent 未交付正文时如实告知当前结果，保留已知进度，不自行写成专业交付，也不在同轮重复提交已经完成的事项。',
     '账号定位咨询、续谈和正式报告修改由用户直接打开独立的「深度定位」Agent（deep-positioning）。本入口只指明该入口，不替用户开启咨询或获取定位会话。寻找个人长期研究课题走 personal-inquiry。',
     '继续、数字选择或局部修改沿用最近的实际任务。交接时给出本次目标、获准的最新材料与稿件、已选方案和仍需完成的部分；只给承办者确实需要的内容。用户指定日报或历史成果时只传被选中条目。',
+    'agent 工具的 prompt 是承办者收到的任务书。逐字附上本任务需要保真的原稿、样文、指定措辞和选择。混合请求分开委托，只在个人课题任务传其私密材料。仅将本任务获准使用的图片、音视频等附件按本轮媒体出现顺序写入 [附件1]、[附件2]。未指定归属时先澄清。',
     'IP 人设、获客完整流程自带开头处理。单独改开头、道具、情境或升华交专项处理。只开发卖点走选题与内容来源；做获客视频可直接交获客引流。只分析视频就交视频分析。',
     '个人课题探索中的候选、经历或结果仅用于本次探索，不转交给其他创作 Agent。已明确获准纳入的文字由用户带往独立深度定位入口。下游仅取其获准正式报告中的课题。',
     '风格学习和长期修改交语言风格 Agent。普通创作只在对应 Skill 允许时使用有效表达偏好。保留本轮用户明确的措辞和材料范围。',
@@ -45,6 +47,7 @@ export const huoxAgent = new Agent({
   agents: creativeAgents,
   defaultOptions: {
     maxSteps: 20,
+    experimentalTransform: compactHuoxStream,
     delegation: {
       hookErrorStrategy: 'throw',
       // Keep each specialist's follow-ups in its own thread under the authenticated
@@ -59,16 +62,30 @@ export const huoxAgent = new Agent({
         }
         // The parent model can suggest fewer steps than the skill needs for its
         // required reads and delivery. Use the specialist's configured budget.
-        return { modifiedMaxSteps: creativeAgentMaxSteps };
+        return { modifiedMaxSteps: creativeAgentMaxSteps, modifiedInstructions: '' };
       },
-      onDelegationComplete: ({ result }) => {
-        if (result.finishReason === 'tool-calls' || !result.text.trim()) {
+      onDelegationComplete: ({ result, success }) => {
+        if (!success) return { resultText: '专业任务执行失败，请告知用户本轮未完成。' };
+        if (result.finishReason === 'length') {
+          return { resultText: '子 Agent 达到输出长度上限，正文已截断。请标明以下内容为未完成的部分稿，并说明可从中断处续写。\n' + result.text };
+        }
+        if (result.finishReason && result.finishReason !== 'stop') {
+          return { resultText: '专业任务提前停止，请告知用户本轮未完成。' };
+        }
+        if (!result.text.trim()) {
           return { resultText: '专业任务尚未交付正文，请告知用户本轮未完成。' };
         }
       },
-      // Keep the actual current user message (including media). Older drafts and
-      // decisions are explicitly scoped in the task prompt, not broadcast wholesale.
-      messageFilter: ({ messages }) => messages.filter(message => message.role === 'user').slice(-1),
+      // Text is carried only by the task prompt. Attachment numbers refer to
+      // media in the latest user turn, in their original order.
+      messageFilter: ({ messages, prompt }) => {
+        const content = messages.filter(message => message.role === 'user').at(-1)?.content;
+        if (!Array.isArray(content)) return [];
+        const selected = new Set(Array.from(prompt.matchAll(/\[附件(\d+)\]/gu), match => Number(match[1])));
+        const media = content.filter(part => part.type === 'image' || part.type === 'file')
+          .filter((_part, index) => selected.has(index + 1));
+        return media.length ? [{ role: 'user', content: media }] : [];
+      },
     },
   },
   inputProcessors: [telemetryProcessor],

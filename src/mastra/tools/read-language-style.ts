@@ -1,5 +1,6 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
+import { usingSituationMethod } from '../agents/refinement-style.ts';
 import { getTrustedIdentity } from '../../auth/mastra-auth.ts';
 import { languageStyleProfileSchema } from '../memory/language-style-schema.ts';
 
@@ -14,6 +15,9 @@ export const readLanguageStyle = createTool({
   description: 'Read the authenticated author’s effective expression preferences for a publishing task whose active skill permits them. Returns no sample texts or learning records.',
   inputSchema: z.object({}).strict(), outputSchema: result,
   execute: async (_input, context): Promise<z.infer<typeof result>> => {
+    if (context.agent?.agentId === 'creative-refinement' && !usingSituationMethod(context.agent.getMessages?.() ?? [])) {
+      return { status: 'unavailable' };
+    }
     const { userId } = getTrustedIdentity(context.requestContext);
     const memory = await context.mastra?.getStorage()?.getStore('memory');
     if (!memory) return { status: 'unavailable' };
