@@ -20,3 +20,6 @@ spec:
               value: test
             - name: MASTRA_STUDIO_PATH
               value: /app/studio
+          resources:
+            requests:
+              cpu: 75m
