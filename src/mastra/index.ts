@@ -10,6 +10,7 @@ import { mastraConfig } from './config.ts';
 import { chatgptOpenAIGateway } from './gateways/chatgpt-openai-gateway.ts';
 import { weatherWorkflow } from './workflows/weather-workflow.ts';
 import { createAiTemplateRoute } from './routes/ai-templates.ts';
+import { createAssetGraphRoute } from './routes/asset-graph.ts';
 import { createImageInterpretationRoute } from './routes/image-interpretations.ts';
 import { huahuoRagQueryTool } from './tools/huahuo-rag-query-tool.ts';
 import { weatherTool } from './tools/weather-tool.ts';
@@ -63,7 +64,7 @@ export const mastra = new Mastra({
     studioBase: agentPublicPath(),
     mcp: { enabled: false },
     auth: huahuoAuth,
-    apiRoutes: [...studioGateway.routes, createAiTemplateRoute(), createImageInterpretationRoute()],
+    apiRoutes: [...studioGateway.routes, createAiTemplateRoute(), createImageInterpretationRoute(), createAssetGraphRoute()],
     middleware: [createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production'), traceMiddleware, studioGateway.middleware, huahuoAuthMiddleware],
   },
   agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
