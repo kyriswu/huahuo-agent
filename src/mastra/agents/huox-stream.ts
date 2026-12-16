@@ -1,5 +1,6 @@
 import { TransformStream } from 'node:stream/web';
 import type { ChunkType, MastraStreamTransform } from '@mastra/core/stream';
+import { materialToolName, projectAssetSources, ragToolName } from '../chat-asset-sources.ts';
 
 // Project the public stream after the agent loop. The supervisor still consumes
 // the original tool result and each specialist keeps its own transcript.
@@ -38,6 +39,11 @@ export const compactHuoxStream: MastraStreamTransform = () => new TransformStrea
       }
       case 'tool-result': {
         const { toolName, toolCallId, result, isError } = chunk.payload;
+        if (toolName === ragToolName) {
+          controller.enqueue({ ...chunk, payload: { toolName, toolCallId, isError, result: projectAssetSources(result) } });
+          return;
+        }
+        if (toolName === materialToolName) return;
         if (!toolName.startsWith('agent-')) break;
         let displayResult: string | { text: string } | null = null;
         if (typeof result === 'string') displayResult = result;

@@ -1,10 +1,17 @@
 import { Mastra } from '@mastra/core';
+import { randomUUID } from 'node:crypto';
 import { MastraEditor } from '@mastra/editor';
 import { RequestContext } from '@mastra/core/request-context';
 import { InMemoryStore } from '@mastra/core/storage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyTrustedIdentity } from '../src/auth/mastra-auth.js';
 import { readTrustedIdentity } from '../src/auth/trusted-identity.js';
+import { createRequire } from 'node:module';
+
+const cliRequire = createRequire(createRequire(import.meta.url).resolve('mastra'));
+const { createHonoServer } = await import(cliRequire.resolve('@mastra/deployer/server').replace(/\.cjs$/u, '.js')) as {
+  createHonoServer(mastra: Mastra): Promise<{ request(path: string, init?: RequestInit): Promise<Response> }>;
+};
 
 type ChatMessage = {
   role: string;
@@ -17,6 +24,8 @@ type ChatRequest = {
   stream?: boolean;
   messages: ChatMessage[];
   tools?: Array<{ type: string; function: { name: string } }>;
+  tool_choice?: unknown;
+  thinking?: unknown;
 };
 
 function chatResponse(request: ChatRequest, message: ChatMessage, finishReason: string): Response {
@@ -54,6 +63,353 @@ afterEach(() => {
 });
 
 describe('Mastra runtime compatibility', () => {
+  it('reads selected and continued assets as raw evidence through native streaming and keeps global RAG separate', async () => {
+    const modelOrigin = 'https://api.deepseek.com';
+    const serverBaseUrl = 'http://127.0.0.1:44112';
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'deepseek');
+    vi.stubEnv('DEEPSEEK_MODEL', 'deepseek-v4-flash');
+    vi.stubEnv('DEEPSEEK_API_KEY', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', serverBaseUrl);
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const owner = 'a0000000-0000-4000-8000-000000000001';
+    const session = 'b0000000-0000-4000-8000-000000000002';
+    const first = 'c0000000-0000-4000-8000-000000000003';
+    const second = 'd0000000-0000-4000-8000-000000000004';
+    const revision = 'e0000000-0000-4000-8000-000000000005';
+    const starts: ChatRequest[] = [];
+    const modelRequests: ChatRequest[] = [];
+    const prefix = '退货时限为七天。';
+    const queries: Array<Record<string, string>> = [];
+    const reads: unknown[] = [];
+    const hits = [
+      { documentKey: first, title: '售后政策', content: '退货时限为七天。' },
+      { documentKey: second, title: '门店指南', content: '请出示凭证 QZ417。' },
+    ].map(row => ({ ...row, sourceType: 'content_asset', partRevisionId: revision, sourceStart: 0, sourceEnd: row.content.length }));
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.startsWith(modelOrigin + '/') && new URL(request.url).pathname.endsWith('/chat/completions')) {
+        const body = await request.json() as ChatRequest;
+        if (typeof body.tool_choice === 'object') expect(body.thinking).toEqual({ type: 'disabled' });
+        modelRequests.push(body);
+        const current = body.messages.map(message => message.role).lastIndexOf('user');
+        const tool = body.messages.slice(current + 1).find(message => message.role === 'tool');
+        if (tool) {
+          return chatResponse(body, { role: 'assistant', content: String(tool.content).includes(prefix)
+            ? '已核对退货时限。' : '查到两个来源。' }, 'stop');
+        }
+        starts.push(body);
+        const name = body.tools?.some(tool => tool.function.name === 'readChatMaterials') ? 'readChatMaterials' : 'huahuoRagQueryTool';
+        return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: 'fixture-tool-' + starts.length, type: 'function', function: {
+            name, arguments: name === 'readChatMaterials' ? '{}' : JSON.stringify({ query: '退货' }),
+          },
+        }] }, 'tool_calls');
+      }
+      if (request.url === serverBaseUrl + '/internal/v1/rag/query') {
+        const input = await request.json() as Record<string, string>;
+        queries.push(input);
+        return Response.json({ success: true, data: {
+          query: input.query, mode: input.mode, results: hits,
+        }, traceId: 'asset-reference-test' });
+      }
+      if (request.url === serverBaseUrl + '/internal/v1/content-assets/read') {
+        reads.push(await request.json());
+        return Response.json({ success: true, data: {
+          contentAssetId: first, title: '售后政策', partRevisionId: revision,
+          text: prefix, totalChars: [...prefix].length, truncated: false,
+        }, traceId: 'asset-reference-test' });
+      }
+      throw new Error('Unexpected fixture request');
+    }));
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const storage = new InMemoryStore({ id: 'asset-reference-test' });
+    const runtime = new Mastra({
+      agents: { huoxAgent }, storage, logger: false,
+      server: { auth, middleware: [identity, createChatAssetReferenceMiddleware(huoxAgent)],
+        onError: (error, context) => context.text(error.stack ?? error.message, 500) },
+    });
+    const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': session, 'x-huahuo-auth-method': 'bearer' };
+    try {
+      const api = await createHonoServer(runtime);
+      const send = (messages: unknown[], thread = 'asset-thread') =>
+        api.request('/api/agents/huox/stream', { method: 'POST', headers, body: JSON.stringify({
+          messages, memory: { thread }, modelSettings: { maxRetries: 0 },
+        }) });
+      const broad = await send([{ id: 'question-1', role: 'user', content: '有哪些退货要求？' }]);
+      const stream = await broad.text();
+      expect(broad.status, stream).toBe(200);
+      const sourceFrame = stream.split('\n').find(line => line.includes('tool-result'));
+      expect(sourceFrame).toContain(first);
+      expect(sourceFrame).not.toContain(hits[0].content);
+      const history = await api.request('/api/memory/threads/asset-thread/messages?agentId=huox', { headers });
+      expect(history.status).toBe(200);
+      const page = await history.json() as { messages: Array<{ id: string; role: string }> };
+      const reply = page.messages.find(message => message.role === 'assistant')!;
+      expect(reply).toBeDefined();
+      const followup = (text: string, sourceMessageId = reply.id) => [{
+        id: randomUUID(), role: 'user', parts: [{ type: 'text', text }],
+        metadata: { assetReference: { contentAssetId: first, sourceMessageId } },
+      }];
+      const selected = await send(followup('这份的退货原文是什么？'));
+      expect(selected.status, await selected.clone().text()).toBe(200);
+      const answer = await selected.text();
+      expect(answer).toContain('已核对退货时限');
+      expect(answer).not.toContain(prefix);
+      const scopedStart = starts.at(-1)!;
+      expect(scopedStart.tools?.map(tool => tool.function.name)).toEqual(['readChatMaterials']);
+      expect(scopedStart.tool_choice).toEqual({ type: 'function', function: { name: 'readChatMaterials' } });
+      expect(starts[0]?.thinking).toBeUndefined();
+      expect(JSON.stringify(modelRequests.at(-1)?.messages.at(-1))).toContain(prefix);
+      const continued = await send([{ id: randomUUID(), role: 'user', content: '补充一下截止时间' }]);
+      expect(await continued.text()).toContain('已核对退货时限');
+      expect((await send(followup('跨会话读取'), 'another-thread')).status).toBe(404);
+      const back = await send([{ id: randomUUID(), role: 'user', content: '请查整个资产库' }]);
+      expect(await back.text()).toContain(second);
+      expect(reads).toEqual([{ contentAssetId: first }, { contentAssetId: first }]);
+      expect(queries).toEqual(Array(2).fill({ query: '退货', mode: 'hybrid', topK: 10 }));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it('passes the prepared original and text to the model while native history keeps attachment IDs', async () => {
+    const modelBaseUrl = 'http://127.0.0.1:44111/v1';
+    const serverBaseUrl = 'http://127.0.0.1:44112';
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', modelBaseUrl);
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', serverBaseUrl);
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const owner = 'a0000000-0000-4000-8000-000000000001';
+    const session = 'b0000000-0000-4000-8000-000000000002';
+    const thread = 'c0000000-0000-4000-8000-000000000003';
+    const runId = 'd0000000-0000-4000-8000-000000000004';
+    const img = 'e0000000-0000-4000-8000-000000000005';
+    const txt = 'f0000000-0000-4000-8000-000000000006';
+    const signedUrl = 'https://assets.example/image.png?signature=temporary';
+    const resignedUrl = 'https://assets.example/image.png?signature=historical';
+    const text = '只允许模型读取的测试正文';
+    const finalParagraph = '可读取正文的末段标记';
+    const longAsset = '甲'.repeat(50_000);
+    const selectedAsset = randomUUID();
+    const receipts = [
+      { resourceId: img, fileName: '原图.png', mimeType: 'image/png', kind: 'image', state: 'ready', url: signedUrl },
+      { resourceId: txt, fileName: '标准.txt', mimeType: 'text/plain', kind: 'document', state: 'ready' },
+    ];
+    const modelRequests: ChatRequest[] = [];
+    const internalRequests: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url === modelBaseUrl + '/chat/completions') {
+        const body = await request.json() as ChatRequest;
+        modelRequests.push(body);
+        const input = JSON.stringify(body);
+        if (input.includes('查看历史原图')) {
+          return chatResponse(body, { role: 'assistant', content: '已查看历史原图。' }, 'stop');
+        }
+        if (input.includes('你是花火的语言风格')) {
+          return chatResponse(body, { role: 'assistant', content: '风格改写已交付。' }, 'stop');
+        }
+        if (input.includes('通读历史文档')) {
+          if (input.includes(finalParagraph)) {
+            expect(input).toContain(text);
+            return chatResponse(body, { role: 'assistant', content: '短文已读到末段。' }, 'stop');
+          }
+        }
+        if (body.messages.some(message => message.role === 'tool')) {
+          if (input.includes('用第二份文件改写') && !input.includes('风格改写已交付')) {
+            const selector = body.tools?.find(tool => tool.function.name === 'agent-language-style');
+            expect(selector).toBeDefined();
+            return chatResponse(body, { role: 'assistant', tool_calls: [{
+              id: 'delegate-' + modelRequests.length, type: 'function',
+              function: { name: selector!.function.name, arguments: JSON.stringify({ prompt: '用[附件2]作为样文进行改写。' }) },
+            }] }, 'tool_calls');
+          }
+          return chatResponse(body, { role: 'assistant', content: '已核对附件。' }, 'stop');
+        }
+        return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: 'attachment-call-' + modelRequests.length, type: 'function',
+          function: { name: 'readChatMaterials', arguments: '{}' },
+        }] }, 'tool_calls');
+      }
+      if (request.url === serverBaseUrl + '/internal/v1/content-assets/read') {
+        expect(await request.json()).toEqual({ contentAssetId: selectedAsset });
+        return Response.json({ success: true, data: {
+          contentAssetId: selectedAsset, title: '长资产.pdf', partRevisionId: randomUUID(),
+          text: longAsset, totalChars: 50_100, truncated: true,
+        }, traceId: 'attachment-runtime' });
+      }
+      if (request.url.startsWith(serverBaseUrl + '/internal/v1/chat/attachments/')) {
+        const body = await request.json() as {
+          resourceId: string; statusOnly?: boolean;
+          attachments: Array<{ resourceId: string; sourceMessageId?: string }>;
+        };
+        internalRequests.push({ url: request.url, body });
+        const data = request.url.endsWith('/refs') ? { attachments: body.attachments.map(item => {
+          const receipt = receipts.find(receipt => receipt.resourceId === item.resourceId);
+          return receipt && item.resourceId === img && item.sourceMessageId ? { ...receipt, url: resignedUrl } : receipt;
+        }) }
+          : request.url.endsWith('/prepare') ? receipts[1]
+            : body.resourceId === img ? { ...receipts[0], url: signedUrl }
+              : { ...receipts[1], text: text + finalParagraph, totalChars: [...text + finalParagraph].length, truncated: false };
+        return Response.json({ success: true, data, traceId: 'attachment-runtime' });
+      }
+      throw new Error('Unexpected fixture request: ' + request.url);
+    }));
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+    const { chatAttachmentMiddleware } = await import('../src/mastra/routes/chat-attachments.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const postgresUrl = process.env.MASTRA_TEST_CHAT_DATABASE_URL;
+    const storage = postgresUrl ? await (async () => {
+      const connection = new URL(postgresUrl);
+      if (connection.protocol !== 'postgresql:' || connection.hostname !== '127.0.0.1' ||
+        !/^\/huahuo_agent_chat_test_[a-f0-9]+$/u.test(connection.pathname)) throw new Error('ISOLATED_POSTGRES_FIXTURE_REQUIRED');
+      const { PostgresStore } = await import('@mastra/pg');
+      return new PostgresStore({ id: 'attachment-runtime', connectionString: postgresUrl });
+    })() : new InMemoryStore({ id: 'attachment-runtime' });
+    const runtime = new Mastra({
+      agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false,
+      server: { auth, middleware: [identity, chatAttachmentMiddleware, createChatAssetReferenceMiddleware(huoxAgent)] },
+    });
+    const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': session, 'x-huahuo-auth-method': 'bearer' };
+    try {
+      const api = await createHonoServer(runtime);
+      const prepare = (statusOnly = false) => api.request('/api/chat/attachments/prepare', { method: 'POST', headers,
+        body: JSON.stringify({ threadId: thread, messageId: runId, resourceId: txt, statusOnly }) });
+      const prepared = await prepare();
+      expect(prepared.status, await prepared.text()).toBe(200);
+      expect((await prepare(true)).status).toBe(200);
+      expect(modelRequests).toHaveLength(0);
+      const attachments = [{ resourceId: img }, { resourceId: txt }];
+      const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId, memory: { thread }, messages: [{
+          id: runId, role: 'user', parts: [{ type: 'text', text: '对照两份附件' }], metadata: { attachments },
+        }] }),
+      });
+      const answer = await response.text();
+      expect(response.status, answer).toBe(200);
+      expect(answer).toContain('已核对附件');
+      expect(answer).not.toContain(signedUrl);
+      expect(answer).not.toContain(text);
+      expect(JSON.stringify(modelRequests[0])).toContain(signedUrl);
+      expect(JSON.stringify(modelRequests[1])).toContain(text);
+      const observed = await api.request('/api/agents/huox/observe', { method: 'POST', headers,
+        body: JSON.stringify({ runId }), signal: AbortSignal.timeout(3000) });
+      const replay = await observed.text();
+      expect(observed.status, replay).toBe(200);
+      expect(replay).toContain('已核对附件');
+      expect(replay).not.toContain(signedUrl);
+      expect(replay).not.toContain(text);
+      expect(modelRequests).toHaveLength(2);
+      expect(internalRequests.map(request => request.url.split('/').at(-1)))
+        .toEqual(['prepare', 'prepare', 'refs', 'read']);
+      const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      const stored = await history.text();
+      expect(history.status, stored).toBe(200);
+      expect(stored).toContain(img);
+      expect(stored).toContain('标准.txt');
+      expect(stored.indexOf(img)).toBeLessThan(stored.indexOf(txt));
+      expect(stored).not.toContain(signedUrl);
+      expect(stored).not.toContain(text);
+      const memory = await storage.getStore('memory');
+      const persisted = (await memory?.listMessagesById({ messageIds: [runId] }))?.messages[0];
+      expect(persisted).toMatchObject({
+        id: runId, threadId: thread, resourceId: owner,
+        content: { metadata: { attachments: [
+          { resourceId: img, fileName: '原图.png' },
+          { resourceId: txt, fileName: '标准.txt' },
+        ] } },
+      });
+      expect(JSON.stringify(persisted)).not.toContain(signedUrl);
+      expect(JSON.stringify(persisted)).not.toContain(text);
+      await new Promise(resolve => setTimeout(resolve, 35));
+      const later = Date.now() - 25;
+      await memory?.saveMessages({ messages: Array.from({ length: 24 }, (_, index) => ({
+        id: randomUUID(), threadId: thread, resourceId: owner, role: index % 2 ? 'assistant' : 'user',
+        createdAt: new Date(later + index),
+        content: { format: 2, parts: [{ type: 'text', text: '之后的对话 ' + index }] },
+      })) });
+      const refer = (resourceId: string, sourceMessageId: string, options: {
+        threadId?: string; userId?: string; question?: string;
+      } = {}) => {
+        const runId = randomUUID();
+        return api.request('/api/agents/huox/stream', { method: 'POST',
+          headers: { ...headers, 'x-huahuo-user-id': options.userId ?? owner },
+          body: JSON.stringify({ runId, memory: { thread: options.threadId ?? thread }, messages: [{
+            id: runId, role: 'user', parts: [{ type: 'text', text: options.question ?? '引用历史文档' }],
+            metadata: { attachments: [{ resourceId, sourceMessageId }] },
+          }] }),
+        });
+      };
+      expect((await refer(txt, randomUUID())).status).toBe(404);
+      expect((await refer(txt, runId, { threadId: randomUUID() })).status).toBe(404);
+      expect((await refer(txt, runId, { userId: randomUUID() })).status).toBe(404);
+      expect((await refer(randomUUID(), runId)).status).toBe(404);
+      const beforeReference = internalRequests.length;
+      const followed = await refer(txt, runId);
+      expect(followed.status).toBe(200);
+      expect(await followed.text()).toContain('已核对附件');
+      expect(JSON.stringify(modelRequests.at(-1))).toContain(text);
+      expect(JSON.stringify(modelRequests.at(-1))).not.toContain(signedUrl);
+      expect(internalRequests.slice(beforeReference).map(request => request.url.split('/').at(-1))).toEqual(['refs','read']);
+      const creativeId = randomUUID();
+      const delegated = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId: creativeId, memory: { thread }, messages: [{
+          id: creativeId, role: 'user', parts: [{ type: 'text', text: '所选能力：语言风格\n用第二份文件改写' }],
+          metadata: { attachments: attachments.map(item => ({ ...item, sourceMessageId: runId })) },
+        }] }),
+      });
+      expect(delegated.status).toBe(200);
+      const delivery = await delegated.text();
+      const specialist = modelRequests.find(request => JSON.stringify(request).includes('你是花火的语言风格'));
+      expect(specialist, delivery).toBeDefined();
+      expect(JSON.stringify(specialist)).toContain(text);
+      expect(JSON.stringify(specialist)).not.toContain(resignedUrl);
+      const oldImage = await refer(img, runId, { question: '查看历史原图' });
+      expect(oldImage.status).toBe(200);
+      const imageAnswer = await oldImage.text();
+      expect(imageAnswer).toContain('已查看历史原图');
+      expect(imageAnswer).not.toContain(resignedUrl);
+      expect(JSON.stringify(modelRequests.at(-1))).toContain(resignedUrl);
+      expect(JSON.stringify(modelRequests.at(-1))).not.toContain(signedUrl);
+      const completeRead = await refer(txt, runId, { question: '通读历史文档' });
+      const completeAnswer = await completeRead.text();
+      expect(completeRead.status, completeAnswer).toBe(200);
+      expect(completeAnswer).toContain('短文已读到末段');
+      expect(completeAnswer).not.toContain(finalParagraph);
+      expect(internalRequests.at(-1)?.body).toEqual({
+        resourceId: txt, threadId: thread, messageId: expect.any(String),
+      });
+      const mixedId = randomUUID();
+      const mixed = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId: mixedId, memory: { thread }, messages: [{
+          id: mixedId, role: 'user', parts: [{ type: 'text', text: '对照已有资产和历史附件' }],
+          metadata: { assetReference: { contentAssetId: selectedAsset }, attachments: [{ resourceId: txt, sourceMessageId: runId }] },
+        }] }),
+      });
+      const mixedAnswer = await mixed.text();
+      expect(mixed.status, mixedAnswer).toBe(200);
+      expect(mixedAnswer).toContain('data-chat-material-coverage');
+      expect(mixedAnswer).toContain('长资产.pdf');
+      const mixedModel = JSON.stringify(modelRequests.at(-1));
+      expect(mixedModel).toContain(text + finalParagraph);
+      expect(mixedModel).toContain('甲'.repeat(100));
+      expect(mixedModel).not.toContain(longAsset);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
   it.each([
     ['', 'false', 'MASTRA_POSTGRES_PASSWORD_REQUIRED'],
     ['fixture-password', 'true', 'MASTRA_STORAGE_INIT_REQUIRED'],

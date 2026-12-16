@@ -12,6 +12,7 @@ import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
 import { agentModel } from '../model-config.ts';
 import { deepseekWebTools, urlFetch } from '../tools/mcp/index.ts';
 import { readLanguageStyle } from '../tools/read-language-style.ts';
+import { attachmentHandoff } from '../chat-attachment-turn.ts';
 
 // Individual skill packages supply the method. Inquiry uses its own private handoff protocol.
 const projectRules = readFileSync('./skills/安先生创作方法项目规则.md', 'utf8');
@@ -63,7 +64,7 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
           ? { memory: { thread, resource, options: chatMemory } } : {}),
       };
     },
-    inputProcessors: [telemetry, new SkillsProcessor({ injectCatalog: false }),
+    inputProcessors: [telemetry, new SkillsProcessor({ injectCatalog: false }), attachmentHandoff,
       ...(id === 'creative-refinement' ? [refinementStyle] : []),
     ],
     outputProcessors: [telemetry],
