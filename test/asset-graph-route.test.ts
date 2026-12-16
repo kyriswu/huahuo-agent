@@ -1,0 +1,66 @@
+import { Mastra } from '@mastra/core';
+import { expect, it, vi } from 'vitest';
+import { createAssetGraphRoute } from '../src/mastra/routes/asset-graph.js';
+
+vi.mock('../src/mastra/model-config.ts', () => ({ agentModel: 'deepseek/deepseek-v4-flash' }));
+
+it('sends bounded, non-thinking JSON requests for extraction and matching', async () => {
+  vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
+  const requests: Record<string, unknown>[] = [];
+  const outputs = [{ keyphrases: ['语义召回'] }, { selected: [0] }];
+  vi.stubGlobal('fetch', async (url: RequestInfo, init?: RequestInit) => {
+    const request = new Request(url, init);
+    expect(new URL(request.url).hostname).toBe('api.deepseek.com');
+    requests.push(await request.json());
+    return Response.json({
+      id: 'test-graph-response',
+      object: 'chat.completion',
+      model: 'deepseek-v4-flash',
+      created: 1,
+      choices: [{
+        index: 0,
+        message: { role: 'assistant', content: JSON.stringify(outputs[requests.length - 1]) },
+        finish_reason: 'stop',
+      }],
+      usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
+    });
+  });
+
+  try {
+    const route = createAssetGraphRoute();
+    if (!('handler' in route) || !route.handler) throw new Error('Missing route handler');
+    const mastra = new Mastra({ logger: false });
+    const inputs = [
+      { step: 'extract', text: '语义召回' },
+      { step: 'select', phrases: ['语义召回'], candidates: [['语义召回']] },
+    ];
+    for (const [index, input] of inputs.entries()) {
+      const request = new Request('http://agent.test/internal/v1/asset-graph', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-huahuo-user-id': '00000000-0000-4000-8000-000000000001',
+          'x-huahuo-session-id': '00000000-0000-4000-8000-000000000002',
+          'x-huahuo-auth-method': 'bearer',
+        },
+        body: JSON.stringify(input),
+      });
+      const response = await route.handler({
+        get: () => mastra,
+        req: { raw: request, header: (name: string) => request.headers.get(name), text: () => request.text() },
+      } as unknown as Parameters<typeof route.handler>[0], async () => undefined);
+      expect(response).toBeInstanceOf(Response);
+      if (!(response instanceof Response)) throw new Error('Missing route response');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ...outputs[index], usage: { input: 50, output: 10 } });
+    }
+    expect(requests).toHaveLength(2);
+    for (const [index, request] of requests.entries()) {
+      expect(request).toMatchObject({ thinking: { type: 'disabled' } });
+      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 0 ? 256 : 128);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});

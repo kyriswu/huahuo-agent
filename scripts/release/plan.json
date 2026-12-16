@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261215-asset-graph-review",
-  "baseRevision": "8e448ceb4ec16edf994c025810b40970460b0d90",
+  "id": "20261216-asset-graph-model-recovery",
+  "baseRevision": "dd56ad7f3e457b10c46a8d908eaeabd639560bfd",
   "services": [
     "agent"
   ],
@@ -13,9 +13,7 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/index.ts",
-      "src/mastra/routes/asset-graph.ts",
-      "src/mastra/model-config.ts"
+      "src/mastra/routes/asset-graph.ts"
     ],
     "changes": []
   },
