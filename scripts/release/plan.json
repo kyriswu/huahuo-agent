@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261216-asset-graph-model-recovery",
-  "baseRevision": "dd56ad7f3e457b10c46a8d908eaeabd639560bfd",
+  "id": "20261216-chat-attachments",
+  "baseRevision": "25a7596f6d907cb2c50b304dde7c3ba0841dbb71",
   "services": [
     "agent"
   ],
@@ -13,9 +13,15 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts"
+      ".env.example",
+      "src/mastra/chat-material-budget.ts",
+      "src/mastra/index.ts",
+      "src/server/chat-attachment-client.ts",
+      "src/server/rag-client.ts"
     ],
-    "changes": []
+    "changes": [
+      { "key": "HUAHUO_CHAT_MODEL_CONTEXT_TOKENS", "operation": "add", "required": false }
+    ]
   },
   "compatibility": {
     "database": true,

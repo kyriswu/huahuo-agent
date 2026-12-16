@@ -41,4 +41,5 @@ export class RagClient {
       timeoutMs: 60_000,
     });
   }
+
 }
