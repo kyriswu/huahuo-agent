@@ -400,12 +400,15 @@ describe('Mastra runtime compatibility', () => {
       });
       const mixedAnswer = await mixed.text();
       expect(mixed.status, mixedAnswer).toBe(200);
-      expect(mixedAnswer).toContain('data-chat-material-coverage');
-      expect(mixedAnswer).toContain('长资产.pdf');
+      expect(mixedAnswer).not.toContain('data-chat-material-coverage');
+      expect(mixedAnswer).toContain('已核对附件');
       const mixedModel = JSON.stringify(modelRequests.at(-1));
+      expect(mixedModel).toContain('长资产.pdf');
       expect(mixedModel).toContain(text + finalParagraph);
       expect(mixedModel).toContain('甲'.repeat(100));
       expect(mixedModel).not.toContain(longAsset);
+      expect(mixedModel).not.toContain('totalChars');
+      expect(mixedModel).not.toContain('usedChars');
     } finally {
       await runtime.shutdown();
     }

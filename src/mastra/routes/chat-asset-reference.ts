@@ -143,7 +143,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
         try {
           const result = await client.readAsset(asset.contentAssetId, signal);
           if (result.contentAssetId !== asset.contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
-          turn.documents.push({ label: '资产', title: result.title, text: result.text, totalChars: result.totalChars,
+          turn.documents.push({ label: '资产', title: result.title, text: result.text,
             contentAssetId: result.contentAssetId });
           if (explicit) turn.assetReference = { ...asset, title: result.title };
         } catch (error) {
@@ -178,7 +178,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
           if (item.kind === 'image' && item.url) {
             turn.images.push({ label, title: item.fileName, url: new URL(item.url), mediaType: item.mimeType });
           } else if ('text' in item) {
-            turn.documents.push({ label, title: item.fileName, text: item.text, totalChars: item.totalChars });
+            turn.documents.push({ label, title: item.fileName, text: item.text });
           }
         }
       }
