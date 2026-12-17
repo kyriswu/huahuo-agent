@@ -61,7 +61,9 @@ export function createAssetGraphRoute() {
           modelSettings: { maxRetries: 0, maxOutputTokens: extract ? 1280 : 128 } });
         if (result.finishReason !== 'stop') {
           logger.warn('Asset graph model output incomplete', { step: input.step, finishReason: result.finishReason });
-          return error('ASSET_GRAPH_GENERATION_FAILED', 502);
+          return extract && result.finishReason === 'length'
+            ? error('ASSET_GRAPH_INVALID_EXTRACTION', 422)
+            : error('ASSET_GRAPH_GENERATION_FAILED', 502);
         }
         const value: unknown = JSON.parse(result.text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gu, ''));
         const output = extract ? extracted.parse(value) : selected.parse(value);
@@ -72,7 +74,9 @@ export function createAssetGraphRoute() {
           step: input.step,
           reason: cause instanceof SyntaxError || cause instanceof z.ZodError ? 'invalid_output' : 'model_error',
         });
-        return error('ASSET_GRAPH_GENERATION_FAILED', 502);
+        return extract && (cause instanceof SyntaxError || cause instanceof z.ZodError)
+          ? error('ASSET_GRAPH_INVALID_EXTRACTION', 422)
+          : error('ASSET_GRAPH_GENERATION_FAILED', 502);
       }
     },
   });
