@@ -1,7 +1,13 @@
 import { Memory } from '@mastra/memory';
 
-// All agents share the Mastra thread store. HuoX and its specialists may share
-// a chat, but a positioning consultation must keep its own message history.
+// Recognize existing HuoX delegation threads, which predate their metadata marker.
+export function isHuoxDelegationThread(id: string, metadata?: Record<string, unknown>): boolean {
+  return metadata?.huahuoDelegation === true ||
+    /^huox-.+-(?:[a-f\d]{64}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu.test(id);
+}
+
+// All agents share the Mastra thread store. A positioning consultation must
+// keep its own message history, and HuoX delegations have private child threads.
 export class ConversationMemory extends Memory {
   protected readonly purpose: 'chat' | 'positioning' = 'chat';
 
@@ -26,7 +32,10 @@ export class ConversationMemory extends Memory {
   override async saveThread({ thread, memoryConfig }: Parameters<Memory['saveThread']>[0]) {
     this.checkPurpose(thread.metadata);
     return super.saveThread({
-      thread: { ...thread, metadata: { ...thread.metadata, huahuoPurpose: this.purpose } }, memoryConfig,
+      thread: { ...thread, metadata: {
+        ...thread.metadata, huahuoPurpose: this.purpose,
+        ...(isHuoxDelegationThread(thread.id, thread.metadata) && { huahuoDelegation: true }),
+      } }, memoryConfig,
     });
   }
 
@@ -34,7 +43,10 @@ export class ConversationMemory extends Memory {
     this.checkPurpose(args.metadata);
     if (args.metadata) {
       await this.getThreadById({ threadId: args.id });
-      return super.updateThread({ ...args, metadata: { ...args.metadata, huahuoPurpose: this.purpose } });
+      return super.updateThread({ ...args, metadata: {
+        ...args.metadata, huahuoPurpose: this.purpose,
+        ...(isHuoxDelegationThread(args.id, args.metadata) && { huahuoDelegation: true }),
+      } });
     }
     return super.updateThread(args);
   }

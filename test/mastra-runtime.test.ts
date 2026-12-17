@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { MastraEditor } from '@mastra/editor';
 import { RequestContext } from '@mastra/core/request-context';
 import { InMemoryStore } from '@mastra/core/storage';
+import type { ChunkType } from '@mastra/core/stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyTrustedIdentity } from '../src/auth/mastra-auth.js';
 import { readTrustedIdentity } from '../src/auth/trusted-identity.js';
@@ -63,6 +64,226 @@ afterEach(() => {
 });
 
 describe('Mastra runtime compatibility', () => {
+  it('reports specialist delivery and steps in live, observed and saved HuoX replies', async () => {
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+    const storage = new InMemoryStore({ id: 'huox-delivery' });
+    const runtime = new Mastra({
+      agents: { huoxAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
+      storage, logger: false, server: { auth, middleware: [identity, huoxPresentationMiddleware] },
+    });
+    const headers = {
+      'content-type': 'application/json', 'x-huahuo-user-id': randomUUID(),
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
+    };
+    let callNumber = 0;
+    const call = (name: string, args: object) => ({ reason: 'tool_calls', message: {
+      role: 'assistant', tool_calls: [{ id: 'call-' + ++callNumber, type: 'function' as const,
+        function: { name, arguments: JSON.stringify(args) } }],
+    } });
+    const say = (content: string, reason = 'stop') => ({ reason, message: { role: 'assistant', content } });
+    const delegate = () => call('agent-marketing', { prompt: 'INTERNAL_HANDOFF' });
+    let actions: Array<{ reason: string; message: ChatMessage }> = [];
+    const requests: ChatRequest[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
+      const body = await request.json() as ChatRequest;
+      requests.push(body);
+      const action = actions.shift();
+      if (!action) throw new Error('Unexpected model call');
+      if (action.reason === 'reject') return new Response('fixture rejection', { status: 400 });
+      return chatResponse(body, action.message, action.reason);
+    }));
+    const frames = (wire: string) => wire.split('\n').filter(line => line.startsWith('data: {'))
+      .map(line => JSON.parse(line.slice(6)) as ChunkType);
+    try {
+      const api = await createHonoServer(runtime);
+      const cases = [
+        { status: 'completed', child: say('CHILD_NORMAL'), parent: say('最终回复'), step: true },
+        { status: 'partial', child: say('CHILD_PART', 'length'), parent: say('收到部分稿') },
+        { status: 'incomplete', child: say(''), parent: say('未交付正文') },
+        { status: 'incomplete', child: say('提前停止', 'content_filter'), parent: say('未完成') },
+        { status: 'failed', child: say('', 'reject'), parent: say('执行失败') },
+        { status: 'failed', child: say('', 'reject'), parent: say('执行失败'), step: true },
+        { status: 'completed', child: say('CHILD_NORMAL'), parent: say('主回复部分稿', 'length') },
+        { status: 'completed', child: say('CHILD_NORMAL'), parent: say('') },
+      ];
+      for (const [index, scenario] of cases.entries()) {
+        const thread = randomUUID(), runId = randomUUID();
+        actions = [delegate(), ...(scenario.step ? [call('skill', { name: 'an-marketing' }),
+          call('skill_read', { skillName: 'an-marketing', path: 'references/student-dialogue.md' })] : []),
+          scenario.child, scenario.parent];
+        const streamed = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+          body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user', content: '写文案' }] }) });
+        expect(streamed.status).toBe(200);
+        const live = await streamed.text();
+        expect(actions, 'model plan ' + index).toHaveLength(0);
+        const replay = await api.request('/api/agents/huox/observe', { method: 'POST', headers,
+          body: JSON.stringify({ runId }), signal: AbortSignal.timeout(3000) });
+        const observed = await replay.text();
+        expect(replay.status).toBe(200);
+        const saved = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+        const history = await saved.json();
+        expect(saved.status).toBe(200);
+        const assistant = history.messages.find((message: { role: string }) => message.role === 'assistant');
+        const part = assistant.content.parts.find((item: { type: string }) => item.type === 'tool-invocation');
+        for (const wire of [live, observed]) {
+          const chunks = frames(wire);
+          if (scenario.status === 'failed') {
+            expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-error',
+              payload: expect.objectContaining({ toolName: 'agent-marketing' }) }));
+          } else {
+            expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-result',
+              payload: expect.objectContaining({ toolName: 'agent-marketing',
+                result: expect.objectContaining({ deliveryStatus: scenario.status }) }) }));
+          }
+          if (scenario.step) {
+            const childEvents = chunks.filter(chunk => chunk.type === 'tool-output')
+              .map(chunk => [chunk.payload.output.type, chunk.payload.output.payload?.toolName]);
+            expect(childEvents).toEqual([['tool-call', 'skill'], ['tool-result', 'skill'],
+              ['tool-call', 'skill_read'], ['tool-result', 'skill_read']]);
+            expect(wire).not.toContain('INTERNAL_HANDOFF');
+            expect(wire).not.toContain('references/student-dialogue.md');
+          }
+        }
+        if (scenario.status === 'failed') expect(part.toolInvocation.state).toBe('output-error');
+        else expect(part.toolInvocation.result.deliveryStatus).toBe(scenario.status);
+        expect(assistant.content.metadata.huahuoFinishReason).toBe(scenario.parent.reason);
+        if (scenario.step) {
+          expect(part.toolInvocation.result.subAgentToolResults.map((step: { toolName: string }) => step.toolName))
+            .toEqual(['skill', 'skill_read']);
+          expect(JSON.stringify(requests.at(-1))).toContain(scenario.status === 'failed' ? '专业任务执行失败' : 'CHILD_NORMAL');
+          expect(JSON.stringify(history)).not.toContain('INTERNAL_HANDOFF');
+          expect(JSON.stringify(history)).not.toContain('references/student-dialogue.md');
+        }
+      }
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it('keeps delegated threads out of paginated HuoX history and rejects opening them as user chats', async () => {
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const { deepPositioningAgent } = await import('../src/mastra/agents/deep-positioning.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+    const owner = randomUUID();
+    const thread = randomUUID();
+    const oldThread = randomUUID();
+    const otherOwner = randomUUID();
+    const oldChild = 'huox-marketing-' + 'a'.repeat(64);
+    const markedChild = randomUUID();
+    const storage = new InMemoryStore({ id: 'huox-history' });
+    const runtime = new Mastra({
+      agents: { huoxAgent, deepPositioningAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
+      storage, logger: false, server: { auth, middleware: [identity, huoxPresentationMiddleware] },
+    });
+    const headers = {
+      'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
+    };
+    const actions: ChatMessage[] = [
+      { role: 'assistant', tool_calls: [{ id: 'delegate-1', type: 'function',
+        function: { name: 'agent-marketing', arguments: JSON.stringify({ prompt: '内部任务书' }) } }] },
+      { role: 'assistant', content: '子任务正文' },
+      { role: 'assistant', content: '最终回复' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
+      const body = await request.json() as ChatRequest;
+      const message = actions.shift();
+      if (!message) throw new Error('Unexpected model call');
+      return chatResponse(body, message, message.tool_calls ? 'tool_calls' : 'stop');
+    }));
+    try {
+      const store = (await storage.getStore('memory'))!;
+      const now = new Date();
+      for (const [id, resourceId, title] of [
+        [oldThread, owner, '旧主会话'], [oldChild, owner, '旧委派会话'], [randomUUID(), otherOwner, '其他账号'],
+      ]) {
+        await store.saveThread({ thread: { id, resourceId, title, createdAt: now, updatedAt: now } });
+      }
+      await store.saveThread({ thread: { id: markedChild, resourceId: owner, title: '内部线程',
+        createdAt: now, updatedAt: now, metadata: { huahuoDelegation: true } } });
+      const api = await createHonoServer(runtime);
+      const runId = randomUUID();
+      const streamed = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user', content: '写文案' }] }) });
+      expect(await streamed.text()).toContain('最终回复');
+      expect(actions).toHaveLength(0);
+      const all = await store.listThreads({ filter: { resourceId: owner }, perPage: false });
+      const child = all.threads.find(item => item.id.startsWith('huox-marketing-') && item.id !== oldChild);
+      expect(child).toBeDefined();
+      const pages = [];
+      for (let page = 0; page < 2; page++) {
+        const response = await api.request('/api/memory/threads?agentId=huox&perPage=1&page=' + page, { headers });
+        expect(response.status).toBe(200);
+        const list = await response.json();
+        expect(list.total).toBe(2);
+        expect(list.hasMore).toBe(page === 0);
+        pages.push(...list.threads.map((item: { id: string }) => item.id));
+      }
+      expect(pages.sort()).toEqual([thread, oldThread].sort());
+      expect(child?.metadata).toMatchObject({ huahuoDelegation: true });
+      for (const id of [child!.id, oldChild, markedChild]) {
+        for (const suffix of ['', '/messages']) {
+          const response = await api.request('/api/memory/threads/' + id + suffix + '?agentId=huox', { headers });
+          expect(response.status).toBe(404);
+        }
+        if (id !== markedChild) {
+          const rejected = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+            body: JSON.stringify({ runId: randomUUID(), memory: { thread: id }, messages: [{ role: 'user', content: '继续' }] }) });
+          expect(rejected.status).toBe(404);
+        }
+      }
+      const parent = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      expect(parent.status).toBe(200);
+      expect(await parent.text()).toContain('最终回复');
+      const positioningThread = randomUUID(), positioningRun = randomUUID();
+      actions.push({ role: 'assistant', content: '定位咨询回复' });
+      const consultation = await api.request('/api/agents/deep-positioning/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId: positioningRun,
+          memory: { thread: { id: positioningThread, metadata: { agentId: 'deep-positioning' } } },
+          messages: [{ role: 'user', id: positioningRun, content: '定位咨询' }] }) });
+      expect(await consultation.text()).toContain('定位咨询回复');
+      const specialistList = await api.request('/api/memory/threads?agentId=deep-positioning&metadata=' +
+        encodeURIComponent(JSON.stringify({ agentId: 'deep-positioning' })), { headers });
+      expect((await specialistList.json()).threads.map((item: { id: string }) => item.id)).toEqual([positioningThread]);
+      const normalList = await api.request('/api/memory/threads?agentId=huox', { headers });
+      expect((await normalList.json()).total).toBe(2);
+      const positioningPath = '/api/memory/threads/' + positioningThread + '?agentId=deep-positioning';
+      const renamed = await api.request(positioningPath, { method: 'PATCH', headers, body: JSON.stringify({ title: '定位续聊' }) });
+      expect(renamed.status).toBe(200);
+      expect(await renamed.json()).toMatchObject({ id: positioningThread, title: '定位续聊' });
+      const removed = await api.request(positioningPath, { method: 'DELETE', headers });
+      expect(removed.status).toBe(200);
+      expect(await removed.json()).toEqual({ result: 'Thread deleted' });
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   it('reads selected and continued assets as raw evidence through native streaming and keeps global RAG separate', async () => {
     const modelOrigin = 'https://api.deepseek.com';
     const serverBaseUrl = 'http://127.0.0.1:44112';

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { compactHuoxStream } from './huox-stream.ts';
+import { createHuoxDelivery } from './huox-delivery.ts';
 import { Agent } from '@mastra/core/agent';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
 import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
@@ -48,59 +49,65 @@ export const huoxAgent = new Agent({
   ].join('\n'),
   model: agentModel,
   agents: creativeAgents,
-  defaultOptions: {
-    maxSteps: 20,
-    experimentalTransform: compactHuoxStream,
-    delegation: {
-      hookErrorStrategy: 'throw',
-      // Keep each specialist's follow-ups in its own thread under the authenticated
-      // resource. The native tool's model-supplied memory IDs never select the owner.
-      onDelegationStart: ({ resourceId, threadId, primitiveId, requestContext, prompt }) => {
-        const turn = chatMaterialTurn.getStore();
-        if (turn) {
-          const labels = new Set([...turn.documents, ...turn.images].map(material => material.label));
-          const selected = [...new Set(Array.from(prompt.matchAll(/\[(资产|附件\d+)\]/gu),
-            match => match[1]).filter(label => label && labels.has(label)))];
-          requestContext.set(attachmentHandoffKey, selected);
-        }
-        if (resourceId) {
-          const childId = threadId
-            ? createHash('sha256').update(JSON.stringify([resourceId, threadId, primitiveId])).digest('hex')
-            : randomUUID();
-          requestContext.set(MASTRA_RESOURCE_ID_KEY, resourceId);
-          requestContext.set(MASTRA_THREAD_ID_KEY, `huox-${primitiveId}-${childId}`);
-        }
-        // The parent model can suggest fewer steps than the skill needs for its
-        // required reads and delivery. Use the specialist's configured budget.
-        return { modifiedMaxSteps: creativeAgentMaxSteps, modifiedInstructions: '' };
+  defaultOptions: () => {
+    const delivery = createHuoxDelivery();
+    return {
+      maxSteps: 20,
+      experimentalTransform: compactHuoxStream,
+      outputProcessors: [telemetryProcessor, delivery.processor],
+      delegation: {
+        hookErrorStrategy: 'throw',
+        // Keep each specialist's follow-ups in its own thread under the authenticated
+        // resource. The native tool's model-supplied memory IDs never select the owner.
+        onDelegationStart: ({ resourceId, threadId, primitiveId, requestContext, prompt }) => {
+          const turn = chatMaterialTurn.getStore();
+          if (turn) {
+            const labels = new Set([...turn.documents, ...turn.images].map(material => material.label));
+            const selected = [...new Set(Array.from(prompt.matchAll(/\[(资产|附件\d+)\]/gu),
+              match => match[1]).filter(label => label && labels.has(label)))];
+            requestContext.set(attachmentHandoffKey, selected);
+          }
+          if (resourceId) {
+            const childId = threadId
+              ? createHash('sha256').update(JSON.stringify([resourceId, threadId, primitiveId])).digest('hex')
+              : randomUUID();
+            requestContext.set(MASTRA_RESOURCE_ID_KEY, resourceId);
+            requestContext.set(MASTRA_THREAD_ID_KEY, `huox-${primitiveId}-${childId}`);
+          }
+          // The parent model can suggest fewer steps than the skill needs for its
+          // required reads and delivery. Use the specialist's configured budget.
+          return { modifiedMaxSteps: creativeAgentMaxSteps, modifiedInstructions: '',
+            threadMetadata: { huahuoDelegation: true } };
+        },
+        onDelegationComplete: (context) => {
+          delivery.record(context);
+          const { result, success } = context;
+          if (!success) return { resultText: '专业任务执行失败，请告知用户本轮未完成。' };
+          if (result.finishReason === 'length') {
+            return { resultText: '子 Agent 达到输出长度上限，正文已截断。请标明以下内容为未完成的部分稿，并说明可从中断处续写。\n' + result.text };
+          }
+          if (result.finishReason && result.finishReason !== 'stop') {
+            return { resultText: '专业任务提前停止，请告知用户本轮未完成。' };
+          }
+          if (!result.text.trim()) {
+            return { resultText: '专业任务尚未交付正文，请告知用户本轮未完成。' };
+          }
+        },
+        // Text is carried only by the task prompt. Attachment numbers refer to
+        // media in the latest user turn, in their original order.
+        messageFilter: ({ messages, prompt }) => {
+          if (chatMaterialTurn.getStore()) return [];
+          const content = messages.filter(message => message.role === 'user').at(-1)?.content;
+          if (!Array.isArray(content)) return [];
+          const selected = new Set(Array.from(prompt.matchAll(/\[附件(\d+)\]/gu), match => Number(match[1])));
+          const media = content.filter(part => part.type === 'image' || part.type === 'file')
+            .filter((_part, index) => selected.has(index + 1));
+          return media.length ? [{ role: 'user', content: media }] : [];
+        },
       },
-      onDelegationComplete: ({ result, success }) => {
-        if (!success) return { resultText: '专业任务执行失败，请告知用户本轮未完成。' };
-        if (result.finishReason === 'length') {
-          return { resultText: '子 Agent 达到输出长度上限，正文已截断。请标明以下内容为未完成的部分稿，并说明可从中断处续写。\n' + result.text };
-        }
-        if (result.finishReason && result.finishReason !== 'stop') {
-          return { resultText: '专业任务提前停止，请告知用户本轮未完成。' };
-        }
-        if (!result.text.trim()) {
-          return { resultText: '专业任务尚未交付正文，请告知用户本轮未完成。' };
-        }
-      },
-      // Text is carried only by the task prompt. Attachment numbers refer to
-      // media in the latest user turn, in their original order.
-      messageFilter: ({ messages, prompt }) => {
-        if (chatMaterialTurn.getStore()) return [];
-        const content = messages.filter(message => message.role === 'user').at(-1)?.content;
-        if (!Array.isArray(content)) return [];
-        const selected = new Set(Array.from(prompt.matchAll(/\[附件(\d+)\]/gu), match => Number(match[1])));
-        const media = content.filter(part => part.type === 'image' || part.type === 'file')
-          .filter((_part, index) => selected.has(index + 1));
-        return media.length ? [{ role: 'user', content: media }] : [];
-      },
-    },
+    };
   },
   inputProcessors: [telemetryProcessor, huoxAssetScope],
-  outputProcessors: [telemetryProcessor],
   memory: new HuoxMemory({
     options: {
       lastMessages: mastraConfig.memoryLastMessages,
