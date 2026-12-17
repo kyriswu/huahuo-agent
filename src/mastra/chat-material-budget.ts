@@ -6,7 +6,6 @@ export interface DocumentMaterial {
   label: string;
   title: string;
   text: string;
-  totalChars: number;
 }
 
 export function materialContextLimit(env: Record<string, string | undefined> = process.env, route = agentModel) {
@@ -49,9 +48,5 @@ export function budgetMaterials<T extends DocumentMaterial>(documents: T[], prom
     excerpts[document.index] = text;
     remaining -= encodedBytes(text);
   }
-  return documents.map((document, index) => {
-    const text = excerpts[index] ?? '';
-    const usedChars = [...text].length;
-    return { ...document, text, usedChars, truncated: usedChars < document.totalChars };
-  });
+  return documents.map((document, index) => ({ ...document, text: excerpts[index] ?? '' }));
 }
