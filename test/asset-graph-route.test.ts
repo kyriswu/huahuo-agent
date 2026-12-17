@@ -7,7 +7,7 @@ vi.mock('../src/mastra/model-config.ts', () => ({ agentModel: 'deepseek/deepseek
 it('sends bounded, non-thinking JSON requests for extraction and matching', async () => {
   vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
   const requests: Record<string, unknown>[] = [];
-  const outputs = [{ mentions: [{kind: 'concept', term: '仁', excerpt: '克己复礼为仁。'}] }, { selected: [0] }];
+  const outputs = [{ mentions: [{kind: 'concept', term: '仁', excerpt: '克己复礼为仁。'}] }, { selected: [0] }, { mentions: 'invalid' }];
   vi.stubGlobal('fetch', async (url: RequestInfo, init?: RequestInit) => {
     const request = new Request(url, init);
     expect(new URL(request.url).hostname).toBe('api.deepseek.com');
@@ -33,6 +33,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
     const inputs = [
       { step: 'extract', text: '克己复礼为仁。' },
       { step: 'select', candidates: [{source: '克己复礼为仁。', excerpt: '仁者爱人。'}] },
+      { step: 'extract', text: '克己复礼为仁。' },
     ];
     for (const [index, input] of inputs.entries()) {
       const request = new Request('http://agent.test/internal/v1/asset-graph', {
@@ -51,13 +52,18 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
       } as unknown as Parameters<typeof route.handler>[0], async () => undefined);
       expect(response).toBeInstanceOf(Response);
       if (!(response instanceof Response)) throw new Error('Missing route response');
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ...outputs[index], usage: { input: 50, output: 10 } });
+      if (index === 2) {
+        expect(response.status).toBe(422);
+        expect(await response.json()).toEqual({error:{code:'ASSET_GRAPH_INVALID_EXTRACTION'}});
+      } else {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ...outputs[index], usage: { input: 50, output: 10 } });
+      }
     }
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     for (const [index, request] of requests.entries()) {
       expect(request).toMatchObject({ thinking: { type: 'disabled' } });
-      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 0 ? 1280 : 128);
+      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 1 ? 128 : 1280);
     }
     expect(JSON.stringify(requests[1]?.messages)).toContain('克己复礼为仁。');
     expect(JSON.stringify(requests[1]?.messages)).toContain('仁者爱人。');
