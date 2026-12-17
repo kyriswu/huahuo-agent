@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261216-chat-attachments",
-  "baseRevision": "25a7596f6d907cb2c50b304dde7c3ba0841dbb71",
+  "id": "20261217-asset-graph-mentions",
+  "baseRevision": "b7161c6324065a2c2d479dd5e69b43019a7c3b4b",
   "services": [
     "agent"
   ],
@@ -13,19 +13,15 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      ".env.example",
-      "src/mastra/chat-material-budget.ts",
-      "src/mastra/index.ts",
-      "src/server/chat-attachment-client.ts",
-      "src/server/rag-client.ts"
+      "src/mastra/routes/asset-graph.ts",
+      "src/mastra/model-config.ts",
+      "src/mastra/index.ts"
     ],
-    "changes": [
-      { "key": "HUAHUO_CHAT_MODEL_CONTEXT_TOKENS", "operation": "add", "required": false }
-    ]
+    "changes": []
   },
   "compatibility": {
     "database": true,
-    "api": true,
+    "api": false,
     "configuration": true,
     "skills": true
   },

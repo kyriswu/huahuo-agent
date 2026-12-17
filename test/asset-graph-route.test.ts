@@ -7,7 +7,7 @@ vi.mock('../src/mastra/model-config.ts', () => ({ agentModel: 'deepseek/deepseek
 it('sends bounded, non-thinking JSON requests for extraction and matching', async () => {
   vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
   const requests: Record<string, unknown>[] = [];
-  const outputs = [{ keyphrases: ['语义召回'] }, { selected: [0] }];
+  const outputs = [{ mentions: [{kind: 'concept', term: '仁', excerpt: '克己复礼为仁。'}] }, { selected: [0] }];
   vi.stubGlobal('fetch', async (url: RequestInfo, init?: RequestInit) => {
     const request = new Request(url, init);
     expect(new URL(request.url).hostname).toBe('api.deepseek.com');
@@ -31,8 +31,8 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
     if (!('handler' in route) || !route.handler) throw new Error('Missing route handler');
     const mastra = new Mastra({ logger: false });
     const inputs = [
-      { step: 'extract', text: '语义召回' },
-      { step: 'select', phrases: ['语义召回'], candidates: [['语义召回']] },
+      { step: 'extract', text: '克己复礼为仁。' },
+      { step: 'select', candidates: [{source: '克己复礼为仁。', excerpt: '仁者爱人。'}] },
     ];
     for (const [index, input] of inputs.entries()) {
       const request = new Request('http://agent.test/internal/v1/asset-graph', {
@@ -57,8 +57,10 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
     expect(requests).toHaveLength(2);
     for (const [index, request] of requests.entries()) {
       expect(request).toMatchObject({ thinking: { type: 'disabled' } });
-      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 0 ? 256 : 128);
+      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 0 ? 1280 : 128);
     }
+    expect(JSON.stringify(requests[1]?.messages)).toContain('克己复礼为仁。');
+    expect(JSON.stringify(requests[1]?.messages)).toContain('仁者爱人。');
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
