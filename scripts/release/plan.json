@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261217-chat-material-prefix",
-  "baseRevision": "b7161c6324065a2c2d479dd5e69b43019a7c3b4b",
+  "id": "20261217-asset-graph-mentions",
+  "baseRevision": "e65a61a46a2b559f83cb01644497ae36eed1d3de",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/chat-material-budget.ts"
+      "src/mastra/routes/asset-graph.ts",
+      "src/mastra/model-config.ts",
+      "src/mastra/index.ts"
     ],
     "changes": []
   },
