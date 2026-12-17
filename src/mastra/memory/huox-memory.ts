@@ -1,10 +1,40 @@
 import type { WorkingMemoryInstructionArgs } from '@mastra/core/processors';
-import { ConversationMemory } from './conversation-memory.ts';
+import { ConversationMemory, isHuoxDelegationThread } from './conversation-memory.ts';
 
 // Keep HuoX's resource working-memory API for existing callers. The router
 // itself only needs conversation history; style material is loaded by its owner.
 export class HuoxMemory extends ConversationMemory {
   override getWorkingMemoryInstruction(): string { return ''; }
+
+  override async listThreads(args: Parameters<ConversationMemory['listThreads']>[0]) {
+    // Native metadata filters are equality-only. Include unmarked older user
+    // conversations, and remove child threads before computing page boundaries.
+    const all = await super.listThreads({ ...args, page: 0, perPage: false });
+    const visible = all.threads.filter(thread =>
+      !isHuoxDelegationThread(thread.id, thread.metadata) &&
+      thread.metadata?.huahuoPurpose !== 'positioning' &&
+      (thread.metadata?.agentId == null || thread.metadata.agentId === 'huox'));
+    const page = args.page ?? 0;
+    const perPage = args.perPage ?? 100;
+    if (perPage === false) return { threads: visible, total: visible.length, page, perPage, hasMore: false };
+    const offset = page * perPage;
+    return { threads: visible.slice(offset, offset + perPage), total: visible.length, page, perPage,
+      hasMore: offset + perPage < visible.length };
+  }
+
+  override async getThreadById(args: Parameters<ConversationMemory['getThreadById']>[0]) {
+    if (isHuoxDelegationThread(args.threadId)) return null;
+    const thread = await super.getThreadById(args);
+    return thread && isHuoxDelegationThread(thread.id, thread.metadata) ? null : thread;
+  }
+
+  override async saveThread(args: Parameters<ConversationMemory['saveThread']>[0]) {
+    if (isHuoxDelegationThread(args.thread.id, args.thread.metadata)) throw new Error('THREAD_PURPOSE_MISMATCH');
+    // A marked existing thread must not be recreated as a normal HuoX thread.
+    const existing = await super.getThreadById({ threadId: args.thread.id });
+    if (existing && isHuoxDelegationThread(existing.id, existing.metadata)) throw new Error('THREAD_PURPOSE_MISMATCH');
+    return super.saveThread(args);
+  }
 }
 
 export class LanguageStyleMemory extends ConversationMemory {
