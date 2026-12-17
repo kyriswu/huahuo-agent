@@ -7,7 +7,22 @@ vi.mock('../src/mastra/model-config.ts', () => ({ agentModel: 'deepseek/deepseek
 it('sends bounded, non-thinking JSON requests for extraction and matching', async () => {
   vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
   const requests: Record<string, unknown>[] = [];
-  const outputs = [{ mentions: [{kind: 'concept', term: '仁', excerpt: '克己复礼为仁。'}] }, { selected: [0] }, { mentions: 'invalid' }];
+  const outputs = [
+    {mentions: [
+      {kind: 'concept', term: '仁', anchor: '克己复礼为仁。'},
+      {kind: 'invalid', term: '克己复礼'},
+      {kind: 'concept', term: '道'},
+    ]},
+    {selected: [0]},
+    {mentions: 'invalid'},
+    {mentions: [{kind: 'concept', term: '奥卡姆剃刀', anchor: '错误短摘'}]},
+  ];
+  const expected = [
+    {mentions: [{kind: 'concept', term: '仁', anchor: '克己复礼为仁。'}]},
+    {selected: [0]},
+    null,
+    {mentions: [{kind: 'concept', term: '奥卡姆剃刀'}]},
+  ];
   vi.stubGlobal('fetch', async (url: RequestInfo, init?: RequestInit) => {
     const request = new Request(url, init);
     expect(new URL(request.url).hostname).toBe('api.deepseek.com');
@@ -34,6 +49,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
       { step: 'extract', text: '克己复礼为仁。' },
       { step: 'select', candidates: [{source: '克己复礼为仁。', excerpt: '仁者爱人。'}] },
       { step: 'extract', text: '克己复礼为仁。' },
+      { step: 'extract', text: '# 奥卡姆剃刀\n\n优先考虑需要更少假设的解释。' },
     ];
     for (const [index, input] of inputs.entries()) {
       const request = new Request('http://agent.test/internal/v1/asset-graph', {
@@ -43,6 +59,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
           'x-huahuo-user-id': '00000000-0000-4000-8000-000000000001',
           'x-huahuo-session-id': '00000000-0000-4000-8000-000000000002',
           'x-huahuo-auth-method': 'bearer',
+          ...(index === 3 ? {'x-huahuo-graph-retry': '1'} : {}),
         },
         body: JSON.stringify(input),
       });
@@ -57,14 +74,17 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
         expect(await response.json()).toEqual({error:{code:'ASSET_GRAPH_INVALID_EXTRACTION'}});
       } else {
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ ...outputs[index], usage: { input: 50, output: 10 } });
+        expect(await response.json()).toEqual({ ...expected[index], usage: { input: 50, output: 10 } });
       }
     }
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     for (const [index, request] of requests.entries()) {
       expect(request).toMatchObject({ thinking: { type: 'disabled' } });
-      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 1 ? 128 : 1280);
+      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 1 ? 128 : index === 3 ? 512 : 1280);
     }
+    for (const dimension of ['实体','概念','事件与情境','关系与机制','命题与观点'])
+      expect(JSON.stringify(requests[0]?.messages)).toContain(dimension);
+    expect(JSON.stringify(requests[3]?.messages)).toContain('0至3项');
     expect(JSON.stringify(requests[1]?.messages)).toContain('克己复礼为仁。');
     expect(JSON.stringify(requests[1]?.messages)).toContain('仁者爱人。');
   } finally {
