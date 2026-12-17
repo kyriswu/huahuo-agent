@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261217-asset-graph-invalid-extraction",
-  "baseRevision": "bee5296ab2e7e23d14236b08102b41d2230afa44",
+  "id": "20261217-asset-graph-prompt-refinement",
+  "baseRevision": "3c4d91cd89193ce25db5cfa7ae74562a4c028bb8",
   "services": [
     "agent"
   ],
