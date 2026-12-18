@@ -84,8 +84,10 @@ Cookie requests keep same-origin checks. Public logout is routed directly to
 Server's auth adapter so expired credentials can still clear browser cookies.
 
 Native Studio assets, router and refresh-events use `server.studioBase`. The
-application's `public-prefix.ts` middleware adapts only the served HTML runtime
+application's `public-prefix.ts` middleware adapts the served HTML runtime
 API-prefix configuration to `/agent/api` and detects incompatible templates.
+The same HTML middleware adds localized skill labels sourced from registered
+skills' `metadata.display_name`. Skill identifiers and links retain their native values.
 No Mastra source, package assets, or build outputs are patched. On upgrades run
 typecheck, tests (including installed-template and native ownership tests),
 build with Studio, and the installed-image HTTP smoke. Host ingress routing is

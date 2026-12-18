@@ -49,8 +49,25 @@ try{
  assert(html.includes('<base href="/agent/"'),'BASE_PATH_MISSING');
  assert(html.includes("window.MASTRA_API_PREFIX = '/agent/api';"),'API_PREFIX_MISSING');
  assert(html.includes("window.MASTRA_AUTO_DETECT_URL = 'true';"),'PUBLIC_ORIGIN_MISSING');
+ const labelsMatch = /<script id="huahuo-studio-skill-labels">\s*\(\(\) => \{\s*const labels = ([^\n]+);/u.exec(html);
+ assert(labelsMatch, 'STUDIO_SKILL_LABELS_MISSING');
+ const labels = JSON.parse(labelsMatch[1]);
+ const skillIds = new Set();
+ for (const id of [...specialists, 'deep-positioning']) {
+   for (const { name } of agentList[id].skills) {
+     if (skillIds.has(name)) continue;
+     skillIds.add(name);
+     const detail = await request('/api/agents/' + id + '/skills/' + name);
+     assert.equal(detail.status, 200);
+     const skill = await detail.json();
+     assert.equal(skill.name, name, 'SKILL_IDENTIFIER_CHANGED');
+     assert.equal(labels[name], skill.metadata.display_name, 'STUDIO_SKILL_LABEL_MISMATCH');
+   }
+ }
+ assert.equal(labels['an-marketing'], '引流获客视频全流程');
+ assert.deepEqual(Object.keys(labels).sort(), [...skillIds].sort());
  const js=/<script type="module"[^>]*src="\.\/([^"]+)"/.exec(html)?.[1];assert(js,'STUDIO_ASSET_MISSING');
  assert.equal((await request('/agent/'+js)).status,200);
- console.log(JSON.stringify({status:'passed',checks:['built-native-Studio-html','prefixed-assets','public-login-links','gateway-cookie-Studio-login','trusted-native-api','anonymous-api-401'],externalServices:false}));
+ console.log(JSON.stringify({status:'passed',checks:['built-native-Studio-html','prefixed-assets','public-login-links','gateway-cookie-Studio-login','trusted-native-api','anonymous-api-401','localized-skill-labels'],externalServices:false}));
  }
 }catch(error){console.error(error);console.error(logs.slice(-2500));process.exitCode=1;}finally{child.kill('SIGTERM');await new Promise(resolve=>{if(child.exitCode!==null)return resolve();child.once('exit',resolve);const t=setTimeout(()=>child.kill('SIGKILL'),5000);t.unref();});}
