@@ -1,9 +1,12 @@
 import { Memory } from '@mastra/memory';
 
 // Recognize existing HuoX delegation threads, which predate their metadata marker.
+export const huoxDelegationThreadIdPattern =
+  /^huox-.+-(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu;
+
 export function isHuoxDelegationThread(id: string, metadata?: Record<string, unknown>): boolean {
   return metadata?.huahuoDelegation === true ||
-    /^huox-.+-(?:[a-f\d]{64}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu.test(id);
+    huoxDelegationThreadIdPattern.test(id);
 }
 
 // All agents share the Mastra thread store. A positioning consultation must

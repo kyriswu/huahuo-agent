@@ -1,5 +1,5 @@
 import { Mastra } from '@mastra/core';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { MastraEditor } from '@mastra/editor';
 import { RequestContext } from '@mastra/core/request-context';
 import { InMemoryStore } from '@mastra/core/storage';
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyTrustedIdentity } from '../src/auth/mastra-auth.js';
 import { readTrustedIdentity } from '../src/auth/trusted-identity.js';
 import { createRequire } from 'node:module';
+import { chatFixtureStorage } from './chat-fixture-storage.ts';
 
 const cliRequire = createRequire(createRequire(import.meta.url).resolve('mastra'));
 const { createHonoServer } = await import(cliRequire.resolve('@mastra/deployer/server').replace(/\.cjs$/u, '.js')) as {
@@ -173,6 +174,251 @@ describe('Mastra runtime compatibility', () => {
     }
   });
 
+  it.each(['deepseek', 'cliproxy'])('routes App specialist selections and real follow-ups through the native tools (%s)', async provider => {
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', provider);
+    vi.stubEnv('DEEPSEEK_MODEL', 'deepseek-v4-flash');
+    vi.stubEnv('DEEPSEEK_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', 'http://127.0.0.1:44112');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+
+    const labels = {
+      'IP 人设': 'personal-ip', '获客引流': 'marketing', 'Vlog 设计': 'vlog-design', '专项处理': 'creative-refinement',
+      '视频分析': 'video-analysis', '选题与内容来源': 'content-sources', '选题日报': 'topic-recommendation',
+      '语言风格': 'language-style', '个人课题探索': 'personal-inquiry',
+    };
+    const allSpecialists = Object.values(labels).map(id => 'agent-' + id).sort();
+    const storage = await chatFixtureStorage('app-specialist-routing');
+    const runtime = new Mastra({
+      agents: { huoxAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
+      storage, logger: false,
+      server: { auth, middleware: [identity, huoxPresentationMiddleware, createChatAssetReferenceMiddleware(huoxAgent)] },
+    });
+    const user = randomUUID(), otherUser = randomUUID();
+    const clip = randomUUID(), otherClip = randomUUID(), assetId = randomUUID();
+    const evidence = new Map<string, { user: string; text: string }>([[clip, { user, text: 'FIRST_TRANSCRIPT' }], [otherClip, { user: otherUser, text: 'SECOND_TRANSCRIPT' }]]);
+    const receipt = (id: string) => ({ resourceId: id, fileName: '视频.mp4', mimeType: 'video/mp4', kind: 'document', state: 'ready' });
+    const parentRequests: ChatRequest[] = [];
+    const childRequests: Array<{ id: string; body: ChatRequest }> = [];
+    let callNumber = 0;
+    const toolChoice = (body: ChatRequest) => typeof body.tool_choice === 'object' && body.tool_choice !== null
+      ? (body.tool_choice as { function?: { name?: string } }).function?.name : body.tool_choice;
+    const call = (body: ChatRequest, names: string[], prompt: string) => {
+      const available = body.tools?.map(tool => tool.function.name) ?? [];
+      for (const name of names) expect(available).toContain(name);
+      return chatResponse(body, { role: 'assistant', tool_calls: names.map(name => ({
+        id: 'app-call-' + ++callNumber, type: 'function',
+        function: { name, arguments: name === 'readChatMaterials' ? '{}' : JSON.stringify({ prompt }) },
+      })) }, 'tool_calls');
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.startsWith('http://127.0.0.1:44112/internal/v1/chat/attachments/')) {
+        const body = await request.json() as { attachments?: Array<{resourceId: string}>; resourceId: string };
+        const check = (id: string) => expect(evidence.get(id)?.user).toBe(request.headers.get('x-huahuo-user-id'));
+        const data = body.attachments ? { attachments: body.attachments.map(({ resourceId }) => {
+          check(resourceId);
+          return receipt(resourceId);
+        }) } : (() => {
+          check(body.resourceId);
+          const text = evidence.get(body.resourceId)!.text;
+          return { ...receipt(body.resourceId), text, totalChars: text.length, truncated: false };
+        })();
+        return Response.json({ success: true, data, traceId: 'app-routing-test' });
+      }
+      if (request.url === 'http://127.0.0.1:44112/internal/v1/content-assets/read') {
+        expect(request.headers.get('x-huahuo-user-id')).toBe(user);
+        expect(await request.json()).toEqual({ contentAssetId: assetId });
+        const text = 'SOURCE_ASSET_TEXT';
+        return Response.json({ success: true, data: { contentAssetId: assetId, title: '选题文档',
+          partRevisionId: randomUUID(), text, totalChars: text.length, truncated: false }, traceId: 'app-routing-test' });
+      }
+      if (provider === 'deepseek') {
+        expect(request.url).toMatch(/^https:\/\/api\.deepseek\.com\/.*chat\/completions$/u);
+      } else {
+        expect(request.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
+      }
+      const body = await request.json() as ChatRequest;
+      const child = Object.entries(labels).find(([label]) =>
+        body.messages.some(message => message.role === 'system' && JSON.stringify(message.content).includes('你是花火的' + label)));
+      const current = body.messages.map(message => message.role).lastIndexOf('user');
+      const currentText = JSON.stringify(body.messages[current]?.content);
+      if (child) {
+        childRequests.push({ id: child[1], body });
+        if (currentText.includes('失败样例')) return new Response('fixture child failure', { status: 400 });
+        if (currentText.includes('截断样例')) return chatResponse(body, { role: 'assistant', content: '本轮部分稿' }, 'length');
+        return chatResponse(body, { role: 'assistant', content: '专业交付_' + child[1] + '：候选一、候选二' }, 'stop');
+      }
+      parentRequests.push(body);
+      const choice = toolChoice(body);
+      if (provider === 'deepseek' && typeof body.tool_choice === 'object') expect(body.thinking).toEqual({ type: 'disabled' });
+      const currentCalls = body.messages.slice(current + 1).flatMap(message => message.tool_calls ?? []);
+      if (currentCalls.some(item => item.function.name.startsWith('agent-'))) {
+        expect(choice === 'auto' || choice === 'none' || choice === undefined).toBe(true);
+        return chatResponse(body, { role: 'assistant', content: '本轮回复' }, 'stop');
+      }
+      const materialLabel = currentText.includes('只用第二份') ? ' [附件2]'
+        : ['继续', '展开第二个', '这次不用附件'].some(text => currentText.includes(text)) ? ''
+          : currentText.includes('选题文档') ? ' [资产]' : currentText.includes('本轮可用材料') ? ' [附件1]' : '';
+      const handoff = currentText + materialLabel;
+      if (typeof choice === 'string' && (choice === 'readChatMaterials' || choice.startsWith('agent-'))) {
+        return call(body, [choice], handoff);
+      }
+      if (choice === 'none') return chatResponse(body, { role: 'assistant', content: '请问要继续哪个任务？' }, 'stop');
+      if (currentText.includes('先上传再分析')) return call(body, ['agent-video-analysis'], handoff);
+      if (currentText.includes('另起获客任务')) return call(body, ['agent-marketing'], '开始新的获客任务');
+      if (currentText.includes('自动开始探索')) return call(body, ['agent-personal-inquiry'], handoff);
+      if (currentText.includes('另起 Vlog 任务')) return call(body, ['agent-vlog-design'], '策划周末行程 [附件1]');
+      if (currentText.includes('两个专业任务')) return call(body, ['agent-marketing', 'agent-vlog-design'], '分别交付');
+      // A selected specialist or an unambiguous continuation must arrive as a
+      // native named tool choice. The model fixture does not guess that choice.
+      return chatResponse(body, { role: 'assistant', content: '普通回答' }, 'stop');
+    }));
+    try {
+      const api = await createHonoServer(runtime);
+      const headers = (owner: string) => ({
+        'content-type': 'application/json', 'x-huahuo-user-id': owner,
+        'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
+      });
+      const send = async (thread: string, text: string, owner = user, files?: string | string[], asset?: string) => {
+        const runId = randomUUID();
+        const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers: headers(owner),
+          body: JSON.stringify({ runId, memory: { thread }, messages: [files || asset
+            ? { id: runId, role: 'user', parts: [{ type: 'text', text }],
+                metadata: { ...(files && { attachments: (Array.isArray(files) ? files : [files]).map(resourceId => ({ resourceId })) }),
+                  ...(asset && { assetReference: { contentAssetId: asset } }) } }
+            : { id: runId, role: 'user', content: text }], modelSettings: { maxRetries: 0 } }) });
+        const wire = await response.text();
+        expect(response.status, wire).toBe(200);
+        const frames = wire.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)) as ChunkType);
+        const delegated = frames.flatMap(chunk => chunk.type === 'tool-call' && chunk.payload.toolName.startsWith('agent-')
+          ? [chunk.payload.toolName] : []);
+        return { runId, wire, delegated };
+      };
+      for (const [label, id] of Object.entries(labels)) {
+        const thread = randomUUID(), before = parentRequests.length;
+        expect((await send(thread, '所选能力：' + label + '\n纯文字任务')).delegated).toEqual(['agent-' + id]);
+        expect(toolChoice(parentRequests[before]!)).toBe('agent-' + id);
+        const materialStart = parentRequests.length;
+        expect((await send(thread, '所选能力：' + label + '\n请按附件处理', user, clip)).delegated).toEqual(['agent-' + id]);
+        expect(toolChoice(parentRequests[materialStart]!)).toBe('readChatMaterials');
+        expect(toolChoice(parentRequests[materialStart + 1]!)).toBe('agent-' + id);
+        expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('FIRST_TRANSCRIPT');
+        expect((await send(thread, '继续')).delegated).toEqual(['agent-' + id]);
+        expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('专业交付_' + id);
+      }
+
+      const thread = randomUUID();
+      const automaticStart = parentRequests.length;
+      const first = await send(thread, '先上传再分析这段视频的口播', user, clip);
+      expect(first.delegated).toEqual(['agent-video-analysis']);
+      const automaticallyAvailable = parentRequests[automaticStart + 1]!.tools!.map(tool => tool.function.name)
+        .filter(name => name.startsWith('agent-')).sort();
+      expect(automaticallyAvailable).toEqual(allSpecialists);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('FIRST_TRANSCRIPT');
+      const resumeStart = parentRequests.length;
+      const resumed = await send(thread, '展开第二个');
+      expect(resumed.delegated).toEqual(['agent-video-analysis']);
+      expect(toolChoice(parentRequests[resumeStart]!)).toBe('agent-video-analysis');
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('专业交付_video-analysis');
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('FIRST_TRANSCRIPT');
+      const beforeReplay = parentRequests.length + childRequests.length;
+      const replay = await api.request('/api/agents/huox/observe', { method: 'POST', headers: headers(user),
+        body: JSON.stringify({ runId: resumed.runId }), signal: AbortSignal.timeout(3000) });
+      expect(await replay.text()).toContain('agent-video-analysis');
+      expect(parentRequests.length + childRequests.length).toBe(beforeReplay);
+      const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers: headers(user) });
+      expect(await history.text()).toContain('agent-video-analysis');
+
+      expect((await send(thread, '另起获客任务')).delegated).toEqual(['agent-marketing']);
+      expect((await send(thread, '你好')).delegated).toEqual([]);
+      expect((await send(thread, '继续')).delegated).toEqual([]); // Previous turn was ordinary Q&A.
+      const otherTask = randomUUID();
+      expect((await send(otherTask, '两个专业任务')).delegated.sort()).toEqual(['agent-marketing', 'agent-vlog-design']);
+      const ambiguous = await send(otherTask, '第二个');
+      expect(ambiguous.delegated).toEqual([]);
+      expect(ambiguous.wire).toContain('请问要继续哪个任务');
+      const assetThread = randomUUID();
+      expect((await send(assetThread, '所选能力：选题与内容来源\n裂变这份资产', user, undefined, assetId)).delegated)
+        .toEqual(['agent-content-sources']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('SOURCE_ASSET_TEXT');
+      expect((await send(assetThread, '展开第二个')).delegated).toEqual(['agent-content-sources']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('SOURCE_ASSET_TEXT');
+
+      const ipThread = randomUUID();
+      expect((await send(ipThread, '所选能力：IP 人设\n写原稿')).delegated).toEqual(['agent-personal-ip']);
+      expect((await send(ipThread, '只改开头')).delegated).toEqual(['agent-personal-ip']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('专业交付_personal-ip');
+      const subsetThread = randomUUID();
+      const secondFile = randomUUID();
+      evidence.set(secondFile, { user, text: 'SECOND_SELECTED_MATERIAL' });
+      expect((await send(subsetThread, '所选能力：语言风格\n只用第二份', user, [clip, secondFile])).delegated).toEqual(['agent-language-style']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('SECOND_SELECTED_MATERIAL');
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('FIRST_TRANSCRIPT');
+      expect((await send(subsetThread, '继续')).delegated).toEqual(['agent-language-style']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('SECOND_SELECTED_MATERIAL');
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('FIRST_TRANSCRIPT');
+      expect((await send(subsetThread, '继续')).delegated).toEqual(['agent-language-style']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('SECOND_SELECTED_MATERIAL');
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('FIRST_TRANSCRIPT');
+
+      expect((await send(randomUUID(), '所选能力：语言风格\n这次不用附件', user, clip)).delegated).toEqual(['agent-language-style']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('FIRST_TRANSCRIPT');
+      const inquiryThread = randomUUID();
+      const privateResource = randomUUID();
+      evidence.set(privateResource, { user, text: 'INQUIRY_ONLY_MATERIAL' });
+      expect((await send(inquiryThread, '自动开始探索个人课题', user, privateResource)).delegated).toEqual(['agent-personal-inquiry']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('INQUIRY_ONLY_MATERIAL');
+      expect((await send(inquiryThread, '继续')).delegated).toEqual(['agent-personal-inquiry']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('INQUIRY_ONLY_MATERIAL');
+      // A different task cannot pick up inherited private original material by
+      // echoing the old attachment label in a model-generated handoff.
+      expect((await send(inquiryThread, '另起 Vlog 任务')).delegated).toEqual(['agent-vlog-design']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('INQUIRY_ONLY_MATERIAL');
+      expect((await send(inquiryThread, '所选能力：获客引流\n写一份产品稿')).delegated).toEqual(['agent-marketing']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('INQUIRY_ONLY_MATERIAL');
+
+      const failure = await send(randomUUID(), '所选能力：语言风格\n失败样例');
+      expect(failure.delegated).toEqual(['agent-language-style']);
+      expect(failure.wire).toContain('tool-error');
+      const truncatedThread = randomUUID();
+      const truncated = await send(truncatedThread, '所选能力：IP 人设\n截断样例');
+      expect(truncated.delegated).toEqual(['agent-personal-ip']);
+      expect(truncated.wire).toContain('"deliveryStatus":"partial"');
+      expect((await send(truncatedThread, '继续生成')).delegated).toEqual(['agent-personal-ip']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('本轮部分稿');
+
+      const firstThread = randomUUID(), secondThread = randomUUID();
+      const beforeConcurrent = childRequests.length;
+      const concurrent = await Promise.all([
+        send(firstThread, '所选能力：视频分析\n并发任务甲', user, clip),
+        send(secondThread, '所选能力：视频分析\n并发任务乙', otherUser, otherClip),
+      ]);
+      expect(concurrent.map(result => result.delegated)).toEqual([['agent-video-analysis'], ['agent-video-analysis']]);
+      const children = childRequests.slice(beforeConcurrent).map(item => JSON.stringify(item.body));
+      expect(children.find(body => body.includes('并发任务甲'))).toContain('FIRST_TRANSCRIPT');
+      expect(children.find(body => body.includes('并发任务甲'))).not.toContain('SECOND_TRANSCRIPT');
+      expect(children.find(body => body.includes('并发任务乙'))).toContain('SECOND_TRANSCRIPT');
+      expect(children.find(body => body.includes('并发任务乙'))).not.toContain('FIRST_TRANSCRIPT');
+      expect((await send(secondThread, '继续', otherUser)).delegated).toEqual(['agent-video-analysis']);
+      expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('并发任务乙');
+      expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('并发任务甲');
+    } finally {
+      await runtime.shutdown();
+      if ('close' in storage) await storage.close();
+    }
+  }, 45_000);
+
   it('keeps delegated threads out of paginated HuoX history and rejects opening them as user chats', async () => {
     vi.resetModules();
     vi.stubEnv('APP_ENV', 'test');
@@ -191,9 +437,9 @@ describe('Mastra runtime compatibility', () => {
     const thread = randomUUID();
     const oldThread = randomUUID();
     const otherOwner = randomUUID();
-    const oldChild = 'huox-marketing-' + 'a'.repeat(64);
+    const oldChild = 'huox-marketing-' + createHash('sha256').update(owner).digest('hex');
     const markedChild = randomUUID();
-    const storage = new InMemoryStore({ id: 'huox-history' });
+    const storage = await chatFixtureStorage('huox-history');
     const runtime = new Mastra({
       agents: { huoxAgent, deepPositioningAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
       storage, logger: false, server: { auth, middleware: [identity, huoxPresentationMiddleware] },
@@ -235,6 +481,7 @@ describe('Mastra runtime compatibility', () => {
       const all = await store.listThreads({ filter: { resourceId: owner }, perPage: false });
       const child = all.threads.find(item => item.id.startsWith('huox-marketing-') && item.id !== oldChild);
       expect(child).toBeDefined();
+      const pagination = 'readDb' in storage ? vi.spyOn(storage.readDb, 'any') : undefined;
       const pages = [];
       for (let page = 0; page < 2; page++) {
         const response = await api.request('/api/memory/threads?agentId=huox&perPage=1&page=' + page, { headers });
@@ -245,6 +492,11 @@ describe('Mastra runtime compatibility', () => {
         pages.push(...list.threads.map((item: { id: string }) => item.id));
       }
       expect(pages.sort()).toEqual([thread, oldThread].sort());
+      if (pagination) {
+        const pageQueries = pagination.mock.calls.filter(([sql]) => sql.includes('WITH visible AS NOT MATERIALIZED'));
+        expect(pageQueries).toHaveLength(2);
+        expect(pageQueries.map(([, parameters]) => (parameters as unknown[]).slice(-2))).toEqual([[1, 0], [1, 1]]);
+      }
       expect(child?.metadata).toMatchObject({ huahuoDelegation: true });
       for (const id of [child!.id, oldChild, markedChild]) {
         for (const suffix of ['', '/messages']) {
@@ -272,6 +524,11 @@ describe('Mastra runtime compatibility', () => {
       expect((await specialistList.json()).threads.map((item: { id: string }) => item.id)).toEqual([positioningThread]);
       const normalList = await api.request('/api/memory/threads?agentId=huox', { headers });
       expect((await normalList.json()).total).toBe(2);
+      const spoofed = await api.request('/api/memory/threads?agentId=huox&resourceId=' + otherOwner, { headers });
+      expect(spoofed.status).toBe(200);
+      const owned = await spoofed.json();
+      expect(owned.total).toBe(2);
+      expect(owned.threads.every((item: { resourceId: string }) => item.resourceId === owner)).toBe(true);
       const positioningPath = '/api/memory/threads/' + positioningThread + '?agentId=deep-positioning';
       const renamed = await api.request(positioningPath, { method: 'PATCH', headers, body: JSON.stringify({ title: '定位续聊' }) });
       expect(renamed.status).toBe(200);
@@ -281,6 +538,7 @@ describe('Mastra runtime compatibility', () => {
       expect(await removed.json()).toEqual({ result: 'Thread deleted' });
     } finally {
       await runtime.shutdown();
+      if ('close' in storage) await storage.close();
     }
   });
 
@@ -490,14 +748,7 @@ describe('Mastra runtime compatibility', () => {
     const { chatAttachmentMiddleware } = await import('../src/mastra/routes/chat-attachments.ts');
     const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
     const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
-    const postgresUrl = process.env.MASTRA_TEST_CHAT_DATABASE_URL;
-    const storage = postgresUrl ? await (async () => {
-      const connection = new URL(postgresUrl);
-      if (connection.protocol !== 'postgresql:' || connection.hostname !== '127.0.0.1' ||
-        !/^\/huahuo_agent_chat_test_[a-f0-9]+$/u.test(connection.pathname)) throw new Error('ISOLATED_POSTGRES_FIXTURE_REQUIRED');
-      const { PostgresStore } = await import('@mastra/pg');
-      return new PostgresStore({ id: 'attachment-runtime', connectionString: postgresUrl });
-    })() : new InMemoryStore({ id: 'attachment-runtime' });
+    const storage = await chatFixtureStorage('attachment-runtime');
     const runtime = new Mastra({
       agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false,
       server: { auth, middleware: [identity, chatAttachmentMiddleware, createChatAssetReferenceMiddleware(huoxAgent)] },
@@ -632,6 +883,7 @@ describe('Mastra runtime compatibility', () => {
       expect(mixedModel).not.toContain('usedChars');
     } finally {
       await runtime.shutdown();
+      if ('close' in storage) await storage.close();
     }
   });
   it.each([
