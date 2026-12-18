@@ -3,10 +3,11 @@ import { MASTRA_THREAD_ID_KEY, type RequestContext } from '@mastra/core/request-
 import type { Middleware } from '@mastra/core/server';
 import { z } from 'zod';
 import { getTrustedIdentity } from '../../auth/mastra-auth.js';
-import { attachmentPointerSchema, ChatAttachmentClient } from '../../server/chat-attachment-client.js';
+import { attachmentPointerSchema, ChatAttachmentClient, fileReadResultSchema,
+  type FileReadResult, type VersionedFileSelection } from '../../server/chat-attachment-client.js';
 import { ServerRequestError } from '../../server/http-client.js';
 import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.ts';
-import { chatMaterialTurn, type ChatMaterialTurn } from '../chat-attachment-turn.ts';
+import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
 import { recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
 
@@ -78,6 +79,29 @@ async function inheritedMessage(memory: Memory, threadId: string, userId: string
 
 function canSkipUnavailable(error: unknown) {
   return error instanceof ServerRequestError && [404, 409, 410].includes(error.status ?? 0);
+}
+
+function documentReader(initial: FileReadResult, signal: AbortSignal,
+  request: (selection: VersionedFileSelection, signal: AbortSignal) => Promise<unknown>): Pick<ChatDocument, 'file' | 'read'> {
+  const file = fileReadResultSchema.parse(initial);
+  if (file.mode !== 'summary') throw new Error('FILE_DOCUMENT_READ_INVALID');
+  return {
+    file,
+    read: async (selection, toolSignal) => {
+      const combined = toolSignal ? AbortSignal.any([signal, toolSignal]) : signal;
+      const value = fileReadResultSchema.parse(await request({ ...selection, documentVersion: file.documentVersion }, combined));
+      if (value.documentId !== file.documentId || value.documentVersion !== file.documentVersion ||
+          value.sourceLength !== file.sourceLength || value.mode !== selection.mode)
+        throw new Error('FILE_DOCUMENT_VERSION_CHANGED');
+      if (selection.mode === 'range' || selection.mode === 'full') {
+        const requestedEnd = selection.endOffset ?? file.sourceLength;
+        if (value.startOffset !== (selection.startOffset ?? 0) || value.endOffset === undefined ||
+            value.endOffset > requestedEnd || value.nextOffset !== (value.endOffset < requestedEnd ? value.endOffset : null))
+          throw new Error('FILE_DOCUMENT_READ_INVALID');
+      }
+      return value;
+    },
+  };
 }
 
 export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory'>): Middleware {
@@ -166,8 +190,14 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
         try {
           const result = await client.readAsset(asset.contentAssetId, signal);
           if (result.contentAssetId !== asset.contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
-          turn.documents.push({ label: '资产', title: result.title, text: result.text,
-            contentAssetId: result.contentAssetId });
+          const contentAssetId = result.contentAssetId;
+          turn.documents.push({ label: '资产', title: result.title, text: result.text, contentAssetId,
+            ...(result.documentVersion && documentReader(result, signal, async (selection, readSignal) => {
+              const read = await client.readAsset(contentAssetId, readSignal, selection);
+              if (read.contentAssetId !== contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
+              return read;
+            })),
+          });
           if (explicit) turn.assetReference = { ...asset, title: result.title };
         } catch (error) {
           if (explicit || !canSkipUnavailable(error)) throw error;
@@ -201,7 +231,14 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
           if (item.kind === 'image' && item.url) {
             turn.images.push({ label, title: item.fileName, url: new URL(item.url), mediaType: item.mimeType });
           } else if ('text' in item) {
-            turn.documents.push({ label, title: item.fileName, text: item.text });
+            const resourceId = item.resourceId;
+            turn.documents.push({ label, title: item.fileName, text: item.text,
+              ...(item.documentVersion && documentReader(item, signal, async (selection, readSignal) => {
+                const read = await client.read({ ...refs, resourceId, ...selection }, readSignal);
+                if (read.resourceId !== resourceId || read.kind !== 'document') throw new Error('CHAT_ATTACHMENT_INVALID');
+                return read;
+              })),
+            });
           }
         }
       }

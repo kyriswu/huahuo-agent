@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261218-graph-dual-recall",
-  "baseRevision": "c2ffca9280cba7f91c4d663b6be372a215ae42cc",
+  "id": "20261219-shared-file-materials",
+  "baseRevision": "b55ab59468094e2555078585d60e018983f95b6a",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts"
+      "src/server/chat-attachment-client.ts",
+      "src/mastra/routes/chat-asset-reference.ts",
+      "src/mastra/tools/read-chat-materials.ts"
     ],
     "changes": []
   },

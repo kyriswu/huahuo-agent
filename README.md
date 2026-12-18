@@ -101,6 +101,16 @@ HuoX conversation starts separate specialist threads. Unadopted inquiry
 results stay within the inquiry task. Publishing tasks consume only material
 the user has authorized for the current work.
 
+Document attachments use the existing Agent prepare endpoint to call Server.
+New uploads wait for the ready receipt; an existing resource version is reused.
+HuoX and its assigned specialists use `readChatMaterials` to select an authorized
+document by label, request its summary, read a UTF-16 range or full document
+(with `nextOffset` for longer files), or search keyword matches. Each read pins
+the document version. The model prompt receives the requested text transiently,
+and Mastra memory retains the source IDs and tool receipts. The runtime test
+covers upload preparation, all four read modes, continuation and reused
+attachment and asset references with a deterministic provider fixture.
+
 IP stage seven and marketing stage eight load the same opening method that
 refinement uses for standalone opening work. Selling-point development and
 marketing can each start independently. Producers read the permitted portion
