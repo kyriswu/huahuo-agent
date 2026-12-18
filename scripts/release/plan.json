@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "id": "20261219-shared-file-materials",
+  "id": "20261219-studio-skill-labels",
   "baseRevision": "b55ab59468094e2555078585d60e018983f95b6a",
   "services": [
     "agent"
@@ -13,9 +13,12 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/server/chat-attachment-client.ts",
+      "src/mastra/index.ts",
       "src/mastra/routes/chat-asset-reference.ts",
-      "src/mastra/tools/read-chat-materials.ts"
+      "src/mastra/tools/read-chat-materials.ts",
+      "src/server/chat-attachment-client.ts",
+      "src/studio/public-prefix.ts",
+      "src/studio/skill-labels.ts"
     ],
     "changes": []
   },
