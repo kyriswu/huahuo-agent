@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261217-asset-graph-grounded-extraction",
-  "baseRevision": "d76e71376ebdf8b057e1c270a1c62b975a4f138b",
+  "id": "20261218-asset-graph-general-prompt",
+  "baseRevision": "542af00113ff1f418a4b30ebae16c6a8eee79332",
   "services": [
     "agent"
   ],
@@ -13,8 +13,7 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts",
-      "src/logging.ts"
+      "src/mastra/routes/asset-graph.ts"
     ],
     "changes": []
   },
