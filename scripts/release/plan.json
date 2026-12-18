@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261218-huox-list-and-routing",
-  "baseRevision": "8427f3bbeafa7d0b35b4d4fe61df3cd91a7289f9",
+  "id": "20261218-graph-dual-recall",
+  "baseRevision": "c2ffca9280cba7f91c4d663b6be372a215ae42cc",
   "services": [
     "agent"
   ],
@@ -13,9 +13,7 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/server/base-url.ts",
-      "src/mastra/config.ts",
-      "src/mastra/index.ts"
+      "src/mastra/routes/asset-graph.ts"
     ],
     "changes": []
   },
