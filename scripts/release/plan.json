@@ -12,7 +12,11 @@
   },
   "configuration": {
     "mode": "reuse",
-    "reviewedFiles": [],
+    "reviewedFiles": [
+      "src/server/base-url.ts",
+      "src/mastra/config.ts",
+      "src/mastra/index.ts"
+    ],
     "changes": []
   },
   "compatibility": {
