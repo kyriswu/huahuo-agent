@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261218-asset-graph-general-prompt",
-  "baseRevision": "542af00113ff1f418a4b30ebae16c6a8eee79332",
+  "id": "20261218-huox-list-and-routing",
+  "baseRevision": "8427f3bbeafa7d0b35b4d4fe61df3cd91a7289f9",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts"
+      "src/server/base-url.ts",
+      "src/mastra/config.ts",
+      "src/mastra/index.ts"
     ],
     "changes": []
   },
