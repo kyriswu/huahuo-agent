@@ -65,6 +65,97 @@ afterEach(() => {
 });
 
 describe('Mastra runtime compatibility', () => {
+  it('records the App parent thread after native persistence and retries the same saved message', async () => {
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', 'http://127.0.0.1:44112');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+    const { huoxConversationMiddleware } = await import('../src/mastra/huox-conversation-record.ts');
+    const storage = await chatFixtureStorage('conversation-list');
+    const runtime = new Mastra({
+      agents: { huoxAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
+      storage, logger: false, server: { auth, middleware: [identity, huoxPresentationMiddleware, huoxConversationMiddleware] },
+    });
+    const owner = randomUUID(), thread = randomUUID();
+    const headers = {
+      'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
+    };
+    const notifications: Array<{ conversationId: string; title: string; messageAt: string }> = [];
+    const persistedAtNotification: Array<{ messageId?: string; role?: string; owner?: string; thread?: string; messageAt?: string; caller?: string | null }> = [];
+    const sent: Array<{ id: string; text: string }> = [];
+    let modelCalls = 0;
+    const nativeStorage = await storage.getStore('memory');
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url === 'http://127.0.0.1:44112/internal/v1/chat/conversations/record') {
+        const body = await request.json() as typeof notifications[number];
+        notifications.push(body);
+        const saved = (await nativeStorage?.listMessagesById({messageIds: [sent.at(-1)!.id]}))?.messages[0];
+        persistedAtNotification.push({
+          messageId: saved?.id, role: saved?.role, owner: saved?.resourceId,
+          thread: saved?.threadId, messageAt: saved?.createdAt.toISOString(),
+          caller: request.headers.get('x-huahuo-user-id'),
+        });
+        if (notifications.length === 1) return Response.json({ success: false,
+          error: { code: 'SERVER_UNAVAILABLE', retryable: true }, traceId: 'conversation-list' }, { status: 503 });
+        return Response.json({ success: true, data: { conversationId: thread }, traceId: 'conversation-list' });
+      }
+      expect(request.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
+      const body = await request.json() as ChatRequest;
+      return chatResponse(body, { role: 'assistant', content: '回复' + ++modelCalls }, 'stop');
+    }));
+    try {
+      const api = await createHonoServer(runtime);
+      const send = async (text: string, first: boolean) => {
+        const id = randomUUID();
+        sent.push({ id, text });
+        const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+          body: JSON.stringify({ runId: id, memory: { thread }, messages: [
+            first ? { id, role: 'user', parts: [{ type:'text', text }] } : { id, role: 'user', content: text },
+          ] }) });
+        const wire = await response.text();
+        expect(response.status, wire).toBe(200);
+        expect(wire).toContain('回复' + sent.length);
+      };
+      await send('所选能力：一般交流\n第一轮测试', true);
+      expect(notifications).toHaveLength(2);
+      expect(notifications[0]).toEqual(notifications[1]);
+      expect(notifications[0].title).toBe('第一轮测试');
+      await new Promise(resolve => setTimeout(resolve, 10));
+      await send('第二轮测试', false);
+      expect(notifications).toHaveLength(3);
+      expect(notifications[2].title).toBe('第一轮测试');
+      expect(Date.parse(notifications[2].messageAt)).toBeGreaterThan(Date.parse(notifications[0].messageAt));
+      expect(notifications.map(item => item.conversationId)).toEqual([thread, thread, thread]);
+      expect(persistedAtNotification).toEqual(notifications.map((item, index) => ({
+        messageId: sent[index === 2 ? 1 : 0].id, role: 'user', owner, thread,
+        messageAt: item.messageAt, caller: owner,
+      })));
+      const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      const stored = await history.json() as { messages: Array<{role: string; content: unknown}> };
+      expect(history.status).toBe(200);
+      expect(stored.messages.map(message => message.role).sort()).toEqual(['assistant', 'assistant', 'user', 'user']);
+      for (const value of ['第一轮测试', '第二轮测试', '回复1', '回复2']) expect(JSON.stringify(stored)).toContain(value);
+
+      const legacy = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ memory: { thread: randomUUID() }, messages: [{ role: 'user', content: 'Server 旧入口' }] }) });
+      expect(legacy.status, await legacy.text()).toBe(200);
+      expect(notifications).toHaveLength(3);
+    } finally {
+      if ('close' in storage) await storage.close();
+    }
+  });
+
   it('reports specialist delivery and steps in live, observed and saved HuoX replies', async () => {
     vi.resetModules();
     vi.stubEnv('APP_ENV', 'test');

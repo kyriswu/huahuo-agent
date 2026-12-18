@@ -2,11 +2,18 @@ import type { WorkingMemoryInstructionArgs } from '@mastra/core/processors';
 import { PostgresStore } from '@mastra/pg';
 import { listHuoxPostgresThreads } from './huox-thread-page.ts';
 import { ConversationMemory, isHuoxDelegationThread } from './conversation-memory.ts';
+import { conversationRecorder, conversationTurn } from '../huox-conversation-record.ts';
 
 // Keep HuoX's resource working-memory API for existing callers. The router
 // itself only needs conversation history; style material is loaded by its owner.
 export class HuoxMemory extends ConversationMemory {
   override getWorkingMemoryInstruction(): string { return ''; }
+
+  override async getOutputProcessors(...args: Parameters<ConversationMemory['getOutputProcessors']>) {
+    const processors = await super.getOutputProcessors(...args);
+    const turn = conversationTurn.getStore();
+    return turn ? [...processors, conversationRecorder(this, turn)] : processors;
+  }
 
   override async listThreads(args: Parameters<ConversationMemory['listThreads']>[0]) {
     if (this.storage instanceof PostgresStore) {

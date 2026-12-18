@@ -23,9 +23,9 @@ export const routes = new Set([...Array.from(agentOperations,op=>`/api/agents/:a
 export const routeLabel = (value: unknown) => typeof value === 'string' && routes.has(value) ? value : '/other';
 export const trafficLabel = (value: unknown) => label(value, new Set(['public','internal','admin','other']));
 export const dependencyLabel = (value: unknown) => label(value, new Set(['huahuo-server','other']));
-export const operationLabel = (value: unknown) => label(value, new Set(['rag.query','auth.sms_code','auth.login','other']));
+export const operationLabel = (value: unknown) => label(value, new Set(['rag.query','chat.conversation_record','auth.sms_code','auth.login','other']));
 const publicPrefix=(process.env.HUAHUO_AGENT_PUBLIC_PATH||'/agent').replace(/\/$/u,'');
 export function normalizedAgentPath(path:string){return publicPrefix&&(path===publicPrefix||path.startsWith(`${publicPrefix}/`))?path.slice(publicPrefix.length)||'/':path;}
 export function serverOperation(path: string): string {
-  return ({'/internal/v1/digital-twin/save':'digital_twin.save','/internal/v1/rag/query':'rag.query','/api/v1/auth/sms-code':'auth.sms_code','/api/v1/auth/login':'auth.login'} as Record<string,string>)[path] ?? 'other';
+  return ({'/internal/v1/digital-twin/save':'digital_twin.save','/internal/v1/rag/query':'rag.query','/internal/v1/chat/conversations/record':'chat.conversation_record','/api/v1/auth/sms-code':'auth.sms_code','/api/v1/auth/login':'auth.login'} as Record<string,string>)[path] ?? 'other';
 }
