@@ -1,4 +1,6 @@
 import type { WorkingMemoryInstructionArgs } from '@mastra/core/processors';
+import { PostgresStore } from '@mastra/pg';
+import { listHuoxPostgresThreads } from './huox-thread-page.ts';
 import { ConversationMemory, isHuoxDelegationThread } from './conversation-memory.ts';
 
 // Keep HuoX's resource working-memory API for existing callers. The router
@@ -7,8 +9,10 @@ export class HuoxMemory extends ConversationMemory {
   override getWorkingMemoryInstruction(): string { return ''; }
 
   override async listThreads(args: Parameters<ConversationMemory['listThreads']>[0]) {
-    // Native metadata filters are equality-only. Include unmarked older user
-    // conversations, and remove child threads before computing page boundaries.
+    if (this.storage instanceof PostgresStore) {
+      return listHuoxPostgresThreads(this.storage, args);
+    }
+    // The in-memory development/test adapter has no database query cost.
     const all = await super.listThreads({ ...args, page: 0, perPage: false });
     const visible = all.threads.filter(thread =>
       !isHuoxDelegationThread(thread.id, thread.metadata) &&

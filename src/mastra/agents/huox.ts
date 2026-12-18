@@ -15,6 +15,7 @@ import { HuoxMemory } from '../memory/huox-memory.ts';
 import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
 import { firstTextProcessor } from '../../observability/first-text.js';
 import { attachmentHandoffKey, chatMaterialTurn } from '../chat-attachment-turn.ts';
+import { materialLabelsIn } from './huox-routing.ts';
 const telemetryProcessor = firstTextProcessor('huox');
 
 /**
@@ -35,10 +36,10 @@ export const huoxAgent = new Agent({
     'Ask a focused clarification question when the request lacks required context.',
     'Respect tenant, ownership, and authorization boundaries supplied by the application.',
     'Use registered tools when they are available, and explain when a requested capability is not yet connected.',
-    '你负责分派创作请求。根据九个子 Agent 的工具描述选择承办者，并实际调用相应 agent 工具，原样保留子 Agent 交付的候选、表格、稿件和当前选择问题。一般花火问答继续使用本入口的业务工具。',
+    '你负责分派创作请求。用户本轮明确点选的能力优先交给对应子 Agent。没有点选时，根据九个子 Agent 的工具描述及用户实际任务选择承办者，并实际调用相应 agent 工具；材料问答和一般花火问答可以直接回答或使用本入口的业务工具。原样保留子 Agent 交付的候选、表格、稿件和当前选择问题。',
     '专业任务以子 Agent 的正文为交付。子 Agent 未交付正文时如实告知当前结果，保留已知进度，不自行写成专业交付，也不在同轮重复提交已经完成的事项。',
-    '账号定位咨询、续谈和正式报告修改由用户直接打开独立的「深度定位」Agent（deep-positioning）。本入口只指明该入口，不替用户开启咨询或获取定位会话。寻找个人长期研究课题走 personal-inquiry。',
-    '继续、数字选择或局部修改沿用最近的实际任务。交接时给出本次目标、获准的最新材料与稿件、已选方案和仍需完成的部分；只给承办者确实需要的内容。用户指定日报或历史成果时只传被选中条目。',
+    '账号定位咨询和正式报告修改不属于当前 App 的九项创作能力。遇到此类请求，如实说明本入口可提供一般交流，未接入独立定位咨询，不替用户开启咨询或获取定位会话。寻找个人长期研究课题走 personal-inquiry。',
+    '继续、数字选择或局部修改优先沿用本会话最近的实际委派与已交付结果。仅有数字或短指令且上轮存在多个可能的任务时先澄清。明确切换任务时根据当前需求重新选择承办者。交接时给出本次目标、获准的最新材料与稿件、已选方案和仍需完成的部分；只给承办者确实需要的内容。用户指定日报或历史成果时只传被选中条目。',
     'agent 工具的 prompt 是承办者收到的任务书。逐字附上本任务需要保真的原稿、样文、指定措辞和选择。混合请求分开委托，只在个人课题任务传其私密材料。仅将本任务获准使用的图片、音视频等附件按本轮媒体出现顺序写入 [附件1]、[附件2]。未指定归属时先澄清。',
     'IP 人设、获客完整流程自带开头处理。单独改开头、道具、情境或升华交专项处理。只开发卖点走选题与内容来源；做获客视频可直接交获客引流。只分析视频就交视频分析。',
     '个人课题探索中的候选、经历或结果仅用于本次探索，不转交给其他创作 Agent。已明确获准纳入的文字由用户带往独立深度定位入口。下游仅取其获准正式报告中的课题。',
@@ -62,10 +63,15 @@ export const huoxAgent = new Agent({
         onDelegationStart: ({ resourceId, threadId, primitiveId, requestContext, prompt }) => {
           const turn = chatMaterialTurn.getStore();
           if (turn) {
-            const labels = new Set([...turn.documents, ...turn.images].map(material => material.label));
-            const selected = [...new Set(Array.from(prompt.matchAll(/\[(资产|附件\d+)\]/gu),
-              match => match[1]).filter(label => label && labels.has(label)))];
-            requestContext.set(attachmentHandoffKey, selected);
+            const labels = [...turn.documents, ...turn.images].map(material => material.label);
+            const toolName = 'agent-' + primitiveId;
+            let selected = materialLabelsIn(prompt).filter(label => labels.includes(label));
+            const continuation = turn.continuedHandoff?.toolName === toolName && turn.continuedHandoff;
+            if (!selected.length && continuation) {
+              selected = continuation.labels.filter(label => labels.includes(label));
+            }
+            requestContext.set(attachmentHandoffKey,
+              turn.privateInquiry && primitiveId !== 'personal-inquiry' ? [] : selected);
           }
           if (resourceId) {
             const childId = threadId

@@ -7,6 +7,8 @@ export interface ChatMaterialTurn {
   messageId?: string;
   userText: string;
   inherited: boolean;
+  privateInquiry?: boolean;
+  continuedHandoff?: { toolName: string; labels: string[] };
   materialSourceMessageId?: string;
   assetReference?: { contentAssetId: string; title: string; sourceMessageId?: string };
   attachments?: Array<AttachmentReceipt & { sourceMessageId?: string; url?: string }>;
