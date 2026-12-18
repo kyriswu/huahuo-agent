@@ -1,16 +1,44 @@
+import { randomUUID } from 'node:crypto';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import { chatMaterialTurn } from '../chat-attachment-turn.ts';
+import { fileReadSelectionSchema } from '../../server/chat-attachment-client.js';
+import { attachmentHandoffKey, chatMaterialTurn, type MaterialRead } from '../chat-attachment-turn.ts';
 
 export const readChatMaterials = createTool({
   id: 'read-chat-materials',
-  description: 'Read the authorized documents selected for this message together.',
-  inputSchema: z.object({}).strict(),
-  execute: async () => {
+  description: 'Read authorized materials for this message. Choose summary for overview and chapter offsets, full for the complete original (continue with nextOffset), range for exact UTF-16 [startOffset, endOffset), or search for keyword matches. Use labels from the current material list; full and range require one selected document.',
+  inputSchema: fileReadSelectionSchema.extend({ labels: z.array(z.string().min(1).max(20)).min(1).max(10).optional() }).strict(),
+  execute: async ({ labels, ...selection }, context) => {
     const turn = chatMaterialTurn.getStore();
     if (!turn) throw new Error('CHAT_MATERIAL_REFERENCE_REQUIRED');
+    const chosen = context?.requestContext?.get(attachmentHandoffKey);
+    const allowed = context?.agent?.agentId === 'huox' ? turn.documents
+      : Array.isArray(chosen) ? turn.documents.filter(document => chosen.includes(document.label)) : [];
+    const documents = labels ? allowed.filter(document => labels.includes(document.label)) : allowed;
+    if (!documents.length || labels?.some(label => !documents.some(document => document.label === label)))
+      throw new Error('CHAT_MATERIAL_REFERENCE_REQUIRED');
+
+    const { mode, startOffset, endOffset, query, limit } = selection;
+    if ((mode === 'full' || mode === 'range') && documents.length !== 1)
+      throw new Error('CHAT_MATERIAL_SELECT_ONE_FILE');
+    if (mode === 'range' ? startOffset === undefined || endOffset === undefined || startOffset >= endOffset
+      : endOffset !== undefined || (mode !== 'full' && startOffset !== undefined))
+      throw new Error('FILE_DOCUMENT_RANGE_INVALID');
+    if (mode === 'search' ? !query : query !== undefined || limit !== undefined)
+      throw new Error('FILE_DOCUMENT_QUERY_INVALID');
+
+    const materials: MaterialRead[] = await Promise.all(documents.map(async document => {
+      const { label, title, contentAssetId } = document;
+      if (mode === 'summary') return { label, title, contentAssetId, text: document.text, file: document.file };
+      if (!document.read) throw new Error('FILE_DOCUMENT_READ_UNSUPPORTED');
+      const file = await document.read(selection, context?.abortSignal);
+      return { label, title, contentAssetId, text: file.text, file };
+    }));
+    const receiptId = randomUUID();
+    (turn.reads ??= new Map()).set(receiptId, materials);
     return {
-      materials: turn.documents.map(({ label, title, contentAssetId }) => ({ label, title, contentAssetId })),
+      receiptId,
+      materials: materials.map(({ label, title, contentAssetId }) => ({ label, title, contentAssetId })),
     };
   },
 });
