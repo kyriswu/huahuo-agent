@@ -1173,6 +1173,168 @@ describe('Mastra runtime compatibility', () => {
     }
   }, 20_000);
 
+
+  it('uses a shared file version for attachment and asset references and lets the model read by intent', async () => {
+    vi.resetModules();
+    const modelBaseUrl = 'http://127.0.0.1:44131/v1';
+    const serverBaseUrl = 'http://127.0.0.1:44132';
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', modelBaseUrl);
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', serverBaseUrl);
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    vi.stubEnv('HUAHUO_CHAT_MODEL_CONTEXT_TOKENS', '150000');
+    const owner = randomUUID(), thread = randomUUID(), asset = randomUUID(), resource = randomUUID();
+    const documentId = randomUUID(), runId = randomUUID(), revision = randomUUID();
+    const leading = '开头正文只进入模型。';
+    const tail = '检索目标在文末：QZ417。';
+    const text = leading + '甲'.repeat(20_020) + tail;
+    const version = createHash('sha256').update(text).digest('hex');
+    const start = text.length - tail.length, end = text.length;
+    const summary = '整体概览。\n### 最后一章 [' + start + ', ' + end + ')';
+    const metadata = { documentId, documentVersion: version, offsetUnit: 'utf16',
+      totalChars: [...text].length, sourceLength: text.length, chunkCount: 11 };
+    const receipt = { resourceId: resource, fileName: '共享资料.txt', mimeType: 'text/plain',
+      kind: 'document', state: 'ready' };
+    const internalRequests: Array<{ path: string; body: Record<string, unknown> }> = [];
+    let prepared = false, calls = 0;
+    const callTool = (body: ChatRequest, args: unknown) => chatResponse(body, {
+      role: 'assistant', tool_calls: [{ id: 'intent-' + ++calls, type: 'function',
+        function: { name: 'readChatMaterials', arguments: JSON.stringify(args) } }],
+    }, 'tool_calls');
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url === modelBaseUrl + '/chat/completions') {
+        const body = await request.json() as ChatRequest;
+        const current = body.messages.map(message => message.role).lastIndexOf('user');
+        const toolResults = body.messages.slice(current + 1).filter(message => message.role === 'tool');
+        const label = JSON.stringify(body.messages[current]).includes('关联资产') ? '资产' : '附件1';
+        if (JSON.stringify(body.messages[current]).includes('通读并查找')) {
+          switch (toolResults.length) {
+            case 0:
+              expect(JSON.stringify(body.messages[current])).toContain(documentId);
+              return callTool(body, { labels: [label], mode: 'summary' });
+            case 1:
+              expect(String(toolResults[0]?.content)).toContain('整体概览');
+              expect(String(toolResults[0]?.content)).not.toContain(leading);
+              return callTool(body, { labels: [label], mode: 'search', query: 'QZ417', limit: 3 });
+            case 2:
+              expect(String(toolResults[1]?.content)).toContain(tail);
+              expect(String(toolResults[1]?.content)).toContain('"startOffset":' + start);
+              return callTool(body, { labels: [label], mode: 'range', startOffset: start, endOffset: end });
+            case 3:
+              expect(String(toolResults[2]?.content)).toContain(tail);
+              expect(String(toolResults[2]?.content)).toContain('"nextOffset":null');
+              return callTool(body, { labels: [label], mode: 'full' });
+            case 4:
+              expect(String(toolResults[3]?.content)).toContain(leading);
+              expect(String(toolResults[3]?.content)).toContain('"nextOffset":20000');
+              expect(String(toolResults[3]?.content)).not.toContain(tail);
+              return callTool(body, { labels: [label], mode: 'full', startOffset: 20_000 });
+            default:
+              expect(String(toolResults[4]?.content)).toContain(tail);
+              expect(String(toolResults[4]?.content)).toContain('"nextOffset":null');
+              return chatResponse(body, { role: 'assistant', content: '已按意图读完整份资料。' }, 'stop');
+          }
+        }
+        if (!toolResults.length) return callTool(body, { labels: [label], mode: 'search', query: 'QZ417' });
+        expect(String(toolResults[0]?.content)).toContain(tail);
+        expect(String(toolResults[0]?.content)).toContain(version);
+        return chatResponse(body, { role: 'assistant', content: '已经复用文件正文。' }, 'stop');
+      }
+
+      expect(request.headers.get('x-huahuo-user-id')).toBe(owner);
+      const path = new URL(request.url).pathname;
+      const body = await request.json() as Record<string, unknown>;
+      internalRequests.push({ path, body });
+      const respond = (data: unknown) => Response.json({ success: true, data, traceId: 'shared-file-intent-test' });
+      if (path.endsWith('/prepare')) {
+        expect(body.resourceId).toBe(resource);
+        if (body.statusOnly) prepared = true;
+        return respond(prepared ? receipt : { ...receipt, state: 'processing', taskId: documentId });
+      }
+      if (path.endsWith('/refs')) {
+        expect(prepared).toBe(true);
+        return respond({ attachments: [receipt] });
+      }
+      const identity = path.endsWith('/content-assets/read')
+        ? { contentAssetId: asset, title: '共享资料', partRevisionId: revision } : receipt;
+      expect(path === '/internal/v1/content-assets/read' || path === '/internal/v1/chat/attachments/read').toBe(true);
+      if (path.endsWith('/content-assets/read')) expect(body.contentAssetId).toBe(asset);
+      else {
+        expect(body.resourceId).toBe(resource);
+        expect(body.threadId).toBe(thread);
+      }
+      if (body.mode === undefined) return respond({ ...identity, ...metadata, mode: 'summary', text: summary, truncated: true });
+      expect(body.documentVersion).toBe(version);
+      if (body.mode === 'search') {
+        expect(body.query).toBe('QZ417');
+        return respond({ ...identity, ...metadata, mode: 'search', truncated: true,
+          text: '[' + start + ', ' + end + ')\n' + tail, matches: [{
+            chunkId: 'a'.repeat(64), startOffset: start, endOffset: end, text: tail, score: 1,
+          }] });
+      }
+      const from = Number(body.startOffset ?? 0), requestedEnd = Number(body.endOffset ?? text.length);
+      const to = Math.min(from + 20_000, requestedEnd);
+      return respond({ ...identity, ...metadata, mode: body.mode, text: text.slice(from, to),
+        startOffset: from, endOffset: to, nextOffset: to < requestedEnd ? to : null, truncated: from > 0 || to < text.length });
+    }));
+
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+    const { chatAttachmentMiddleware } = await import('../src/mastra/routes/chat-attachments.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const storage = await chatFixtureStorage('shared-file-intent');
+    const runtime = new Mastra({
+      agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false,
+      server: { auth, middleware: [identity, chatAttachmentMiddleware, createChatAssetReferenceMiddleware(huoxAgent)] },
+    });
+    const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer' };
+    try {
+      const api = await createHonoServer(runtime);
+      const prepare = (statusOnly: boolean) => api.request('/api/chat/attachments/prepare', {
+        method: 'POST', headers, body: JSON.stringify({ threadId: thread, messageId: runId, resourceId: resource, statusOnly }),
+      });
+      expect((await prepare(false)).status).toBe(202);
+      expect((await prepare(true)).status).toBe(200);
+      expect(calls).toBe(0);
+      const send = async (id: string, question: string, metadata: unknown) => {
+        const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+          body: JSON.stringify({ runId: id, memory: { thread }, messages: [{
+            id, role: 'user', parts: [{ type: 'text', text: question }], metadata,
+          }] }) });
+        const wire = await response.text();
+        expect(response.status, wire).toBe(200);
+        expect(wire).not.toContain(leading);
+        expect(wire).not.toContain(tail);
+        return wire;
+      };
+      expect(await send(runId, '通读并查找指定关键词', { attachments: [{ resourceId: resource }] })).toContain('已按意图读完整份资料');
+      expect(internalRequests.filter(request => request.path.endsWith('/read')).map(request => request.body.mode))
+        .toEqual([undefined, 'search', 'range', 'full', 'full']);
+      expect(await send(randomUUID(), '引用附件找尾段', {
+        attachments: [{ resourceId: resource, sourceMessageId: runId }],
+      })).toContain('已经复用文件正文');
+      expect(await send(randomUUID(), '读取关联资产', { assetReference: { contentAssetId: asset } })).toContain('已经复用文件正文');
+      expect(internalRequests.filter(request => request.path.endsWith('/prepare'))).toHaveLength(2);
+      const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      const stored = await history.text();
+      expect(history.status, stored).toBe(200);
+      expect(stored).toContain(resource);
+      expect(stored).toContain(asset);
+      expect(stored).not.toContain(leading);
+      expect(stored).not.toContain(tail);
+      expect(stored).not.toContain('整体概览');
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 20_000);
+
   it('runs the existing deterministic weather workflow without a model or database', async () => {
     vi.stubGlobal('fetch', vi.fn(() => { throw new Error('The weather workflow must not make network requests'); }));
     const { weatherWorkflow } = await import('../src/mastra/workflows/weather-workflow.ts');

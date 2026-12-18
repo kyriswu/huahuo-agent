@@ -38,13 +38,76 @@ const textFields = {
 };
 const completePrefix = ({ text, totalChars, truncated }: z.infer<z.ZodObject<typeof textFields>>) =>
   [...text].length === Math.min(totalChars, 50_000) && truncated === (totalChars > 50_000);
+export const fileReadSelectionSchema = z.object({
+  mode: z.enum(['summary', 'full', 'range', 'search']).default('summary'),
+  startOffset: z.number().int().nonnegative().optional(),
+  endOffset: z.number().int().positive().optional(),
+  query: z.string().trim().min(1).max(2_000).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+export type FileReadSelection = z.infer<typeof fileReadSelectionSchema>;
+export type VersionedFileSelection = FileReadSelection & { documentVersion: string };
+
+const fileFields = {
+  mode: z.enum(['summary', 'full', 'range', 'search']),
+  documentId: z.string().uuid(),
+  documentVersion: z.string().regex(/^[a-f0-9]{64}$/u),
+  offsetUnit: z.literal('utf16'),
+  sourceLength: z.number().int().positive(),
+  chunkCount: z.number().int().positive(),
+  totalChars: z.number().int().positive(),
+  text: z.string(),
+  truncated: z.boolean(),
+  startOffset: z.number().int().nonnegative().optional(),
+  endOffset: z.number().int().positive().optional(),
+  nextOffset: z.number().int().positive().nullable().optional(),
+  matches: z.array(z.object({
+    chunkId: z.string().regex(/^[a-f0-9]{64}$/u),
+    startOffset: z.number().int().nonnegative(),
+    endOffset: z.number().int().positive(),
+    text: z.string().max(4_000),
+    score: z.number().finite(),
+  })).max(50).optional(),
+};
+export type FileReadResult = z.infer<z.ZodObject<typeof fileFields>>;
+
+function validFileRead(value: FileReadResult) {
+  if (value.sourceLength < value.totalChars || value.sourceLength > value.totalChars * 2) return false;
+  const { mode, startOffset, endOffset, nextOffset, matches, text, sourceLength, truncated } = value;
+  if (mode === 'summary' || mode === 'search') {
+    if (startOffset !== undefined || endOffset !== undefined || nextOffset !== undefined || !truncated) return false;
+    if (mode === 'summary') return matches === undefined && text.length > 0;
+    return matches !== undefined && matches.every(hit => hit.endOffset <= sourceLength &&
+      hit.endOffset - hit.startOffset === hit.text.length) &&
+      text === matches.map(hit => '[' + hit.startOffset + ', ' + hit.endOffset + ')\n' + hit.text).join('\n\n');
+  }
+  return matches === undefined && startOffset !== undefined && endOffset !== undefined &&
+    startOffset < endOffset && endOffset <= sourceLength && endOffset - startOffset === text.length && text.length <= 40_000 &&
+    nextOffset !== undefined && (nextOffset === null || nextOffset === endOffset && nextOffset < sourceLength) &&
+    truncated === (startOffset > 0 || endOffset < sourceLength);
+}
+
+export const fileReadResultSchema = z.object(fileFields).refine(validFileRead);
+
+// Other asset kinds and media transcripts use the established prefix contract.
+const legacyFields = {
+  ...textFields,
+  mode: z.undefined().optional(),
+  documentVersion: z.undefined().optional(),
+};
+const readyDocument = attachmentReceiptSchema.extend({ kind: z.literal('document'), state: z.literal('ready') });
 const attachmentReadSchema = z.union([
   attachmentReceiptSchema.extend({ kind: z.literal('image'), state: z.literal('ready'), url: z.string().url() }),
-  attachmentReceiptSchema.extend({ kind: z.literal('document'), state: z.literal('ready'), ...textFields }).refine(completePrefix),
+  readyDocument.extend(fileFields).refine(validFileRead),
+  readyDocument.extend(legacyFields).refine(completePrefix),
 ]);
-const assetReadSchema = z.object({
-  contentAssetId: z.string().uuid(), title: z.string(), partRevisionId: z.string().uuid(), ...textFields,
-}).refine(completePrefix);
+const assetIdentity = z.object({
+  contentAssetId: z.string().uuid(), title: z.string(), partRevisionId: z.string().uuid(),
+});
+const assetReadSchema = z.union([
+  assetIdentity.extend(fileFields).refine(validFileRead),
+  assetIdentity.extend(legacyFields).refine(completePrefix),
+]);
 
 export class ChatAttachmentClient {
   constructor(private readonly identity: TrustedHuahuoIdentity, private readonly http = new ServerHttpClient()) {}
@@ -64,11 +127,11 @@ export class ChatAttachmentClient {
       z.object({ removed: z.literal(true) }), { identity: this.identity, signal });
   }
 
-  read(input: MessageRef & { resourceId: string }, signal?: AbortSignal) {
+  read(input: MessageRef & { resourceId: string } & Partial<VersionedFileSelection>, signal?: AbortSignal) {
     return this.http.post('/internal/v1/chat/attachments/read', input, attachmentReadSchema, { identity: this.identity, signal });
   }
 
-  readAsset(contentAssetId: string, signal?: AbortSignal) {
-    return this.http.post('/internal/v1/content-assets/read', { contentAssetId }, assetReadSchema, { identity: this.identity, signal });
+  readAsset(contentAssetId: string, signal?: AbortSignal, selection?: VersionedFileSelection) {
+    return this.http.post('/internal/v1/content-assets/read', { contentAssetId, ...selection }, assetReadSchema, { identity: this.identity, signal });
   }
 }

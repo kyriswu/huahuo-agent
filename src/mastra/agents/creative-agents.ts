@@ -13,6 +13,7 @@ import { agentModel } from '../model-config.ts';
 import { deepseekWebTools, urlFetch } from '../tools/mcp/index.ts';
 import { readLanguageStyle } from '../tools/read-language-style.ts';
 import { attachmentHandoff } from '../chat-attachment-turn.ts';
+import { readChatMaterials } from '../tools/read-chat-materials.ts';
 
 // Individual skill packages supply the method. Inquiry uses its own private handoff protocol.
 const projectRules = readFileSync('./skills/安先生创作方法项目规则.md', 'utf8');
@@ -50,7 +51,7 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
       ...(id === 'personal-inquiry' ? [] : [ruleSection('### 当前材料、历史成果与接力')]),
     ].join('\n\n'),
     skills: methods.map(method => './skills/' + method),
-    tools,
+    tools: { ...tools, readChatMaterials },
     // Own memory keeps specialists from inheriting the supervisor's resource schema.
     memory: memory ?? new ConversationMemory({ options: chatMemory }),
     // An explicit child memory option makes Mastra use the resolved request

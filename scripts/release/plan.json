@@ -14,6 +14,9 @@
     "mode": "reuse",
     "reviewedFiles": [
       "src/mastra/index.ts",
+      "src/mastra/routes/chat-asset-reference.ts",
+      "src/mastra/tools/read-chat-materials.ts",
+      "src/server/chat-attachment-client.ts",
       "src/studio/public-prefix.ts",
       "src/studio/skill-labels.ts"
     ],
