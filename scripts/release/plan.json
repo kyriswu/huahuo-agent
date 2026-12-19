@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261219-graph-hybrid-extraction",
-  "baseRevision": "89af147aea740452356dec52fbcfb817a7ced7a6",
+  "id": "20261219-attachment-output-default",
+  "baseRevision": "c85c5838a1f16a52069eea1f64b1089d92dc83ec",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts"
+      "src/mastra/chat-material-budget.ts",
+      "src/mastra/chat-attachment-turn.ts",
+      "src/mastra/agents/huox-asset-scope.ts"
     ],
     "changes": []
   },

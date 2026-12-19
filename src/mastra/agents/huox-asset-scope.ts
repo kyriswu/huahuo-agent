@@ -1,7 +1,7 @@
 import type { Processor } from '@mastra/core/processors';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn, fileReadGuidance, hydrateMaterialReads, materialLabel } from '../chat-attachment-turn.ts';
-import { materialContextLimit, materialReplyTokens } from '../chat-material-budget.ts';
+import { materialInputLimit } from '../chat-material-budget.ts';
 import { agentModel } from '../model-config.ts';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
@@ -24,7 +24,7 @@ export const huoxAssetScope = {
       } } }
       : message);
   },
-  processInputStep({ stepNumber, steps, messageList, tools, activeTools, modelSettings, providerOptions, systemMessages }) {
+  processInputStep({ stepNumber, steps, messageList, tools, activeTools, providerOptions, systemMessages }) {
     const turn = chatMaterialTurn.getStore();
     const user = messageList.get.input.db().filter(message => message.role === 'user').at(-1);
     const text = turn?.userText ?? (user ? userMessageText(user) : '');
@@ -70,8 +70,6 @@ export const huoxAssetScope = {
       ...((target || explicitDocuments) && agentModel.startsWith('deepseek/') && {
         providerOptions: { ...providerOptions, deepseek: { ...providerOptions?.deepseek, thinking: { type: 'disabled' } } },
       }),
-      ...(turn && { modelSettings: { ...modelSettings,
-        maxOutputTokens: Math.min(modelSettings?.maxOutputTokens ?? materialReplyTokens, materialReplyTokens) } }),
     };
   },
   processLLMRequest({ prompt }) {
@@ -96,15 +94,15 @@ export const huoxAssetScope = {
         ...turn.images.map(image => ({ type: 'file' as const, data: image.url, mediaType: image.mediaType })),
       ] }
       : message);
-    const contextLimit = materialContextLimit();
+    const inputLimit = materialInputLimit();
     const currentTurn = [guidance, ...enriched.slice(0, latestUser).filter(message => message.role === 'system'), ...enriched.slice(latestUser)];
     const refersToHistory = isShortContinuation(turn.userText.replace(/^所选能力：[^\n]+\n/u, '')) ||
       /上一?[轮稿版次]|刚才|继续/u.test(turn.userText);
     let base = turn.inherited || refersToHistory ? [guidance, ...enriched] : currentTurn;
     // If the original conversation is already large, keep the current turn and all system instructions.
-    if (Buffer.byteLength(JSON.stringify(base)) + materialReplyTokens + 2_048 + turn.images.length * 8_192 > contextLimit) {
+    if (Buffer.byteLength(JSON.stringify(base)) + 2_048 + turn.images.length * 8_192 > inputLimit) {
       base = currentTurn;
     }
-    return { prompt: hydrateMaterialReads(base, turn, turn.images.length, undefined, contextLimit) };
+    return { prompt: hydrateMaterialReads(base, turn, turn.images.length, undefined, inputLimit) };
   },
 } satisfies Processor;
