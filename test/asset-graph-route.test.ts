@@ -8,20 +8,19 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
   vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
   const requests: Record<string, unknown>[] = [];
   const outputs = [
-    {mentions: [
-      {kind: 'concept', term: '仁', anchor: '克己复礼为仁。'},
-      {kind: 'invalid', term: '克己复礼'},
-      {kind: 'concept', term: '道'},
+    {items: [
+      {text: '仁与克己复礼', evidence: '克己复礼为仁。'},
+      {text: '失去根据的说法', evidence: '未出现的内容'},
     ]},
     {selected: [0]},
-    {mentions: 'invalid'},
-    {mentions: [{kind: 'concept', term: '奥卡姆剃刀', anchor: '错误短摘'}]},
+    {items: [{text:'错误引用', evidence:'未出现'}]},
+    {items: [{text:'比较解释所需的假设',evidence:'优先考虑需要更少假设的解释。'}]},
   ];
   const expected = [
-    {mentions: [{kind: 'concept', term: '仁', anchor: '克己复礼为仁。'}]},
+    {items: [{text: '仁与克己复礼', evidence: '克己复礼为仁。'}]},
     {selected: [0]},
     null,
-    {mentions: [{kind: 'concept', term: '奥卡姆剃刀'}]},
+    {items: [{text:'比较解释所需的假设',evidence:'优先考虑需要更少假设的解释。'}]},
   ];
   vi.stubGlobal('fetch', async (url: RequestInfo, init?: RequestInit) => {
     const request = new Request(url, init);
