@@ -9,7 +9,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
   const requests: Record<string, unknown>[] = [];
   const outputs = [
     {items: [
-      {text: '仁与克己复礼', evidence: '克己复礼为仁。'},
+      {text: '仁与克己复礼', evidence: '克己复礼为仁。', extraEvidence: ['并不存在','仁者爱人。','学而时习之。','见贤思齐。','知者不惑。','己所不欲勿施于人。']},
       {text: '失去根据的说法', evidence: '未出现的内容'},
     ]},
     {selected: [0]},
@@ -17,7 +17,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
     {items: [{text:'比较解释所需的假设',evidence:'优先考虑需要更少假设的解释。'}]},
   ];
   const expected = [
-    {items: [{text: '仁与克己复礼', evidence: '克己复礼为仁。'}]},
+    {items: [{text: '仁与克己复礼', evidence: '克己复礼为仁。', extraEvidence: ['仁者爱人。','学而时习之。','见贤思齐。','知者不惑。']}]},
     {selected: [0]},
     null,
     {items: [{text:'比较解释所需的假设',evidence:'优先考虑需要更少假设的解释。'}]},
@@ -45,7 +45,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
     if (!('handler' in route) || !route.handler) throw new Error('Missing route handler');
     const mastra = new Mastra({ logger: false });
     const inputs = [
-      { step: 'extract', text: '克己复礼为仁。' },
+      { step: 'extract', text: '克己复礼为仁。仁者爱人。学而时习之。见贤思齐。知者不惑。己所不欲勿施于人。' },
       { step: 'select', candidates: [{source: '克己复礼为仁。', excerpt: '仁者爱人。'}] },
       { step: 'extract', text: '克己复礼为仁。' },
       { step: 'extract', text: '# 奥卡姆剃刀\n\n优先考虑需要更少假设的解释。' },
