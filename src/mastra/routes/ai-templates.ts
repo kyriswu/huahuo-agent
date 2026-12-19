@@ -1,4 +1,5 @@
-import { Agent } from '@mastra/core/agent';
+import type { Agent } from '@mastra/core/agent';
+import { LifecycleAgent } from '../lifecycle-agent.js';
 import { registerApiRoute, type ContextWithMastra } from '@mastra/core/server';
 import { z } from 'zod';
 
@@ -69,7 +70,7 @@ export function createAiTemplateRoute(testGenerator?: Generate) {
   // Attach Mastra's model routing and telemetry without creating a public chat agent.
   let textGenerator: Agent | undefined;
   const generate: Generate = testGenerator ?? (async function* (context, input, signal) {
-    textGenerator ??= new Agent({
+    textGenerator ??= new LifecycleAgent({
       id: 'ai-template-text',
       name: 'AI Template Text',
       instructions: 'Transform the supplied text according to the template.',

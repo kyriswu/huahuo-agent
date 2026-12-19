@@ -1,4 +1,5 @@
-import { Agent } from '@mastra/core/agent';
+import type { Agent } from '@mastra/core/agent';
+import { LifecycleAgent } from '../lifecycle-agent.js';
 import { registerApiRoute } from '@mastra/core/server';
 import { z } from 'zod';
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
@@ -61,7 +62,7 @@ export function createAssetGraphRoute() {
       const mastra = context.get('mastra');
       const logger = mastra.getLogger();
       try {
-        agent ??= new Agent({ id: 'asset-graph', name: 'Asset graph', instructions: prompts.extract,
+        agent ??= new LifecycleAgent({ id: 'asset-graph', name: 'Asset graph', instructions: prompts.extract,
           model: agentModel, mastra });
         // DeepSeek counts thinking against the same generation cap as the JSON result.
         const providerOptions = agentModel.startsWith('deepseek/')

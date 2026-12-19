@@ -10,6 +10,7 @@ import { tokenCookies } from './token-bridge.js';
 import { legalPage, loginPage } from './pages.js';
 import { studioLegalDocuments } from './legal.js';
 import {traceRequest} from '../request-trace.js';
+import { trackPodRequest } from '../mastra/pod-lifecycle.js';
 
 const phone = z.string().trim().regex(/^(?:\+86)?1[3-9]\d{9}$/u);
 const smsInput = z.object({ phone, requestId: z.string().uuid() }).strict();
@@ -55,7 +56,7 @@ async function jsonBody<T>(c: ContextWithMastra, schema: z.ZodType<T>): Promise<
 }
 
 function tracedStudioRoute(path:string,options:{method:'GET'|'POST';requiresAuth:false;handler:(c:ContextWithMastra)=>Response|Promise<Response>}){
-  return registerApiRoute(path,{...options,handler:c=>traceRequest(c,async()=>options.handler(c))});
+  return registerApiRoute(path,{...options,handler:c=>traceRequest(c,()=>trackPodRequest(c,async()=>options.handler(c)))});
 }
 
 export function createStudioGateway(

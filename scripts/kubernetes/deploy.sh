@@ -104,7 +104,7 @@ verify_images() {
 }
 
 verify_images
-kube rollout status deployment/huahuo-agent --timeout=360s --request-timeout=370s >/dev/null 2>&1 || fail AGENT_K8S_ROLLOUT_FAILED
+kube rollout status deployment/huahuo-agent --timeout=600s --request-timeout=610s >/dev/null 2>&1 || fail AGENT_K8S_ROLLOUT_FAILED
 verify_images
 if [[ $target == test && ${AGENT_K8S_SERVICE_SMOKE:-false} == true ]]; then
   service_ip=$(kube get service/huahuo-agent --request-timeout=15s -o jsonpath='{.spec.clusterIP}')

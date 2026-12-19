@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { compactHuoxStream } from './huox-stream.ts';
 import { createHuoxDelivery } from './huox-delivery.ts';
-import { Agent } from '@mastra/core/agent';
+import { LifecycleAgent } from '../lifecycle-agent.js';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
 import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
 
@@ -25,7 +25,7 @@ const telemetryProcessor = firstTextProcessor('huox');
  * available. Keeping the agent free of transport and database code lets those
  * integrations evolve behind the existing application/adapters boundaries.
  */
-export const huoxAgent = new Agent({
+export const huoxAgent = new LifecycleAgent({
   id: 'huox',
   name: 'HuoX',
   instructions: [

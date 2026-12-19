@@ -70,4 +70,22 @@ try{
  assert.equal((await request('/agent/'+js)).status,200);
  console.log(JSON.stringify({status:'passed',checks:['built-native-Studio-html','prefixed-assets','public-login-links','gateway-cookie-Studio-login','trusted-native-api','anonymous-api-401','localized-skill-labels'],externalServices:false}));
  }
+ // A Studio tab keeps this subscription open. It should not hold up preStop.
+ let refreshReader;
+ if (!production) {
+  const refresh=await request('/agent/refresh-events');
+  assert.equal(refresh.status,200);
+  refreshReader=refresh.body.getReader();
+  assert(new TextDecoder().decode((await refreshReader.read()).value).includes('connected'));
+ }
+ const beforeDrain=await request('/readyz',false);
+ assert.equal(beforeDrain.status,200);assert.equal((await beforeDrain.json()).ready,true);
+ const drained=await fetch(base+'/-/drain',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000)});
+ assert.equal(drained.status,200);assert.deepEqual(await drained.json(),{completed:true,pending:0});
+ assert.equal((await request('/readyz',false)).status,503);
+ assert.equal((await request('/health',false)).status,200);
+ const rejected=await request('/api/agents');
+ assert.equal(rejected.status,503);assert.equal((await rejected.json()).error.code,'AGENT_DRAINING');
+ await refreshReader?.cancel();
+ console.log(JSON.stringify({status:'passed',checks:['loopback-pod-drain','readiness-off-liveness-on','draining-admission-503',...(!production?['idle-studio-subscription']:[])]}));
 }catch(error){console.error(error);console.error(logs.slice(-2500));process.exitCode=1;}finally{child.kill('SIGTERM');await new Promise(resolve=>{if(child.exitCode!==null)return resolve();child.once('exit',resolve);const t=setTimeout(()=>child.kill('SIGKILL'),5000);t.unref();});}

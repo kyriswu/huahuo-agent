@@ -26,6 +26,7 @@ import { createStudioPrefixMiddleware } from '../studio/public-prefix.ts';
 import {traceMiddleware} from '../request-trace.js';
 import {logger} from '../logging.js';
 import {createAgentObservability} from '../observability/mastra.js';
+import { createPodControlMiddleware, createPodMiddleware, podLifecycle } from './pod-lifecycle.js';
 
 function createPostgresStorage() {
   const password = process.env.MASTRA_POSTGRES_PASSWORD?.trim();
@@ -68,10 +69,12 @@ export const mastra = new Mastra({
     studioBase: agentPublicPath(),
     mcp: { enabled: false },
     auth: huahuoAuth,
+    drainTimeout: 5_000,
     apiRoutes: [...studioGateway.routes, createAiTemplateRoute(), createImageInterpretationRoute(), createAssetGraphRoute()],
-    middleware: [createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production',
+    middleware: [createPodControlMiddleware(podLifecycle, mastraConfig.podDrainTimeoutMs),
+      createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production',
       [...Object.values(creativeAgents), deepPositioningAgent]), traceMiddleware,
-      studioGateway.middleware, huahuoAuthMiddleware, huoxPresentationMiddleware, huoxConversationMiddleware, chatAttachmentMiddleware, createChatAssetReferenceMiddleware(huoxAgent)],
+      studioGateway.middleware, huahuoAuthMiddleware, createPodMiddleware(), huoxPresentationMiddleware, huoxConversationMiddleware, chatAttachmentMiddleware, createChatAssetReferenceMiddleware(huoxAgent)],
   },
   agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
   tools: { huahuoRagQueryTool, weatherTool, ...deepseekWebTools },

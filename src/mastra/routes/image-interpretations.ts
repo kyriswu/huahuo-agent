@@ -1,4 +1,5 @@
-import { Agent } from '@mastra/core/agent';
+import type { Agent } from '@mastra/core/agent';
+import { LifecycleAgent } from '../lifecycle-agent.js';
 import { registerApiRoute } from '@mastra/core/server';
 import { z } from 'zod';
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
@@ -41,7 +42,7 @@ export function createImageInterpretationRoute(testGenerate?: Generate) {
         let text: string;
         if (testGenerate) text = await testGenerate(input, signal);
         else {
-          agent ??= new Agent({
+          agent ??= new LifecycleAgent({
             id: 'image-interpretation', name: 'Image Interpretation',
             instructions: 'Interpret one image and return text.',
             model: 'deepseek/deepseek-flash',
