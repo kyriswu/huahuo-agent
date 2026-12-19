@@ -16,6 +16,7 @@ function readBoolean(name: string, fallback: boolean) {
 }
 
 export const mastraConfig = {
+  podDrainTimeoutMs: readPositiveInteger('HUAHUO_POD_DRAIN_TIMEOUT_MS', 270_000),
   postgresPoolMax: readPositiveInteger('MASTRA_POSTGRES_POOL_MAX', 12),
   postgresIdleTimeoutMillis: readPositiveInteger('MASTRA_POSTGRES_IDLE_TIMEOUT_MS', 30_000),
   postgresSsl: readBoolean('MASTRA_POSTGRES_SSL', false),

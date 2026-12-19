@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261219-graph-semantic-extraction",
-  "baseRevision": "c619bb2b8ca3554925e5291feee975ced7330330",
+  "id": "20261219-agent-pod-lifecycle",
+  "baseRevision": "26d1e4a70f19bbafe6b8c2fe908811583328f888",
   "services": [
     "agent"
   ],
@@ -13,13 +13,24 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts"
+      "Dockerfile",
+      "k8s/base/deployment.yaml",
+      "scripts/kubernetes/deploy.sh",
+      "scripts/release/pod-drain.mjs",
+      "src/mastra/config.ts",
+      "src/mastra/index.ts"
     ],
-    "changes": []
+    "changes": [
+      {
+        "key": "HUAHUO_POD_DRAIN_TIMEOUT_MS",
+        "operation": "add",
+        "required": false
+      }
+    ]
   },
   "compatibility": {
     "database": true,
-    "api": false,
+    "api": true,
     "configuration": true,
     "skills": true
   },

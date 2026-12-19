@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { Agent, type AgentConfig } from '@mastra/core/agent';
+import type { AgentConfig } from '@mastra/core/agent';
+import { LifecycleAgent } from '../lifecycle-agent.js';
 import { SkillsProcessor } from '@mastra/core/processors';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
 import { ConversationMemory } from '../memory/conversation-memory.ts';
@@ -45,7 +46,7 @@ type Specialist = Pick<AgentConfig, 'id' | 'name' | 'description' | 'tools' | 'm
 
 function specialist({ id, name, description, methods, task, tools, memory }: Specialist) {
   const telemetry = firstTextProcessor(id);
-  return new Agent({
+  return new LifecycleAgent({
     id, name, description, model: agentModel,
     instructions: [`你是花火的${name}。本入口的方法包为 ${methods.join('、')}。`, task, commonInstructions,
       ...(id === 'personal-inquiry' ? [] : [ruleSection('### 当前材料、历史成果与接力')]),

@@ -1,4 +1,4 @@
-import { Agent } from '@mastra/core/agent';
+import { LifecycleAgent } from '../lifecycle-agent.js';
 import type { MemoryConfigInternal } from '@mastra/core/memory';
 import { SkillsProcessor } from '@mastra/core/processors';
 import { ConversationMemory } from '../memory/conversation-memory.ts';
@@ -31,7 +31,7 @@ class DeepPositioningMemory extends ConversationMemory {
   }
 }
 
-export const deepPositioningAgent = new Agent({
+export const deepPositioningAgent = new LifecycleAgent({
   id: 'deep-positioning',
   name: '深度定位',
   model: agentModel,
