@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Processor, ProcessLLMRequestArgs } from '@mastra/core/processors';
 import type { AttachmentReceipt, FileReadResult, FileReadSelection } from '../server/chat-attachment-client.js';
 import { materialToolName } from './chat-asset-sources.ts';
-import { budgetMaterials, materialContextLimit, materialReplyTokens, type DocumentMaterial } from './chat-material-budget.ts';
+import { budgetMaterials, materialInputLimit, type DocumentMaterial } from './chat-material-budget.ts';
 
 export interface MaterialRead extends DocumentMaterial {
   contentAssetId?: string;
@@ -79,7 +79,7 @@ function materialReceiptId(output: unknown) {
 }
 
 export function hydrateMaterialReads(prompt: Prompt, turn: ChatMaterialTurn, imageCount: number,
-  allowedLabels?: string[], contextLimit = materialContextLimit()): Prompt {
+  allowedLabels?: string[], inputLimit = materialInputLimit()): Prompt {
   const latestUser = prompt.map(message => message.role).lastIndexOf('user');
   const reads = new Map<string, MaterialRead[]>();
   for (const message of prompt.slice(latestUser + 1)) {
@@ -93,7 +93,7 @@ export function hydrateMaterialReads(prompt: Prompt, turn: ChatMaterialTurn, ima
   }
   if (!reads.size) return prompt;
   const all = [...reads.values()].flat();
-  const budgeted = budgetMaterials(all, prompt, imageCount, contextLimit);
+  const budgeted = budgetMaterials(all, prompt, imageCount, inputLimit);
   const results = new Map<string, unknown[]>();
   let start = 0;
   for (const [id, documents] of reads) {
@@ -113,15 +113,13 @@ export function hydrateMaterialReads(prompt: Prompt, turn: ChatMaterialTurn, ima
 
 export const attachmentHandoff = {
   id: 'huox-attachment-handoff',
-  processInputStep({ requestContext, modelSettings, tools, activeTools }) {
+  processInputStep({ requestContext, tools, activeTools }) {
     const turn = chatMaterialTurn.getStore();
     const chosen = requestContext?.get(attachmentHandoffKey);
     const hasDocuments = Array.isArray(chosen) && turn?.documents.some(document => chosen.includes(document.label));
     const available = activeTools ?? Object.keys(tools ?? {});
     return {
       activeTools: hasDocuments ? available : available.filter(name => name !== materialToolName),
-      ...(turn && Array.isArray(chosen) && { modelSettings: { ...modelSettings,
-        maxOutputTokens: Math.min(modelSettings?.maxOutputTokens ?? materialReplyTokens, materialReplyTokens) } }),
     };
   },
   processLLMRequest({ requestContext, prompt }) {

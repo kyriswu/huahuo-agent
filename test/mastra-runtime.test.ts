@@ -370,7 +370,7 @@ describe('Mastra runtime compatibility', () => {
       if (currentText.includes('另起获客任务')) return call(body, ['agent-marketing'], '开始新的获客任务');
       if (currentText.includes('自动开始探索')) return call(body, ['agent-personal-inquiry'], handoff);
       if (currentText.includes('另起 Vlog 任务')) return call(body, ['agent-vlog-design'], '策划周末行程 [附件1]');
-      if (currentText.includes('两个专业任务')) return call(body, ['agent-marketing', 'agent-vlog-design'], '分别交付');
+      if (currentText.includes('两个专业任务')) return call(body, ['agent-marketing', 'agent-vlog-design'], '分别交付' + materialLabel);
       // A selected specialist or an unambiguous continuation must arrive as a
       // native named tool choice. The model fixture does not guess that choice.
       return chatResponse(body, { role: 'assistant', content: '普通回答' }, 'stop');
@@ -381,14 +381,15 @@ describe('Mastra runtime compatibility', () => {
         'content-type': 'application/json', 'x-huahuo-user-id': owner,
         'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
       });
-      const send = async (thread: string, text: string, owner = user, files?: string | string[], asset?: string) => {
+      const send = async (thread: string, text: string, owner = user, files?: string | string[], asset?: string,
+        maxOutputTokens?: number) => {
         const runId = randomUUID();
         const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers: headers(owner),
           body: JSON.stringify({ runId, memory: { thread }, messages: [files || asset
             ? { id: runId, role: 'user', parts: [{ type: 'text', text }],
                 metadata: { ...(files && { attachments: (Array.isArray(files) ? files : [files]).map(resourceId => ({ resourceId })) }),
                   ...(asset && { assetReference: { contentAssetId: asset } }) } }
-            : { id: runId, role: 'user', content: text }], modelSettings: { maxRetries: 0 } }) });
+            : { id: runId, role: 'user', content: text }], modelSettings: { maxRetries: 0, maxOutputTokens } }) });
         const wire = await response.text();
         expect(response.status, wire).toBe(200);
         const frames = wire.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)) as ChunkType);
@@ -436,6 +437,21 @@ describe('Mastra runtime compatibility', () => {
       expect((await send(thread, '继续')).delegated).toEqual([]); // Previous turn was ordinary Q&A.
       const otherTask = randomUUID();
       expect((await send(otherTask, '两个专业任务')).delegated.sort()).toEqual(['agent-marketing', 'agent-vlog-design']);
+      const materialParentStart = parentRequests.length, materialChildStart = childRequests.length;
+      expect((await send(randomUUID(), '两个专业任务', user, clip)).delegated.sort())
+        .toEqual(['agent-marketing', 'agent-vlog-design']);
+      const materialChildren = childRequests.slice(materialChildStart);
+      expect(materialChildren.map(item => item.id).sort()).toEqual(['marketing', 'vlog-design']);
+      for (const request of [...parentRequests.slice(materialParentStart), ...materialChildren.map(item => item.body)]) {
+        expect(request).not.toHaveProperty('max_tokens');
+        expect(request).not.toHaveProperty('max_completion_tokens');
+      }
+      for (const { body } of materialChildren) expect(JSON.stringify(body)).toContain('FIRST_TRANSCRIPT');
+      if (provider === 'deepseek') {
+        const explicitStart = parentRequests.length;
+        await send(randomUUID(), '请按附件回答', user, clip, undefined, 8192);
+        for (const request of parentRequests.slice(explicitStart)) expect(request).toHaveProperty('max_tokens', 8192);
+      }
       const ambiguous = await send(otherTask, '第二个');
       expect(ambiguous.delegated).toEqual([]);
       expect(ambiguous.wire).toContain('请问要继续哪个任务');
@@ -1173,6 +1189,19 @@ describe('Mastra runtime compatibility', () => {
     }
   }, 20_000);
 
+
+  it('reserves the default DeepSeek thinking output allowance in the material input budget', async () => {
+    const { materialInputLimit, budgetMaterials } = await import('../src/mastra/chat-material-budget.ts');
+    const inputLimit = 1_000_000 - 64 * 1024;
+    for (const model of ['deepseek/deepseek-v4-flash', 'deepseek/deepseek-flash']) {
+      expect(materialInputLimit({}, model)).toBe(inputLimit);
+      expect(materialInputLimit({ HUAHUO_CHAT_MODEL_CONTEXT_TOKENS: '128000' }, model)).toBe(128_000 - 4_096);
+    }
+    const documents = [{ label: '附件1', title: 'large.txt', text: 'x'.repeat(1_000_000) }];
+    const [excerpt] = budgetMaterials(documents, [], 0, inputLimit);
+    expect(excerpt!.text.length).toBeLessThan(inputLimit);
+    expect(excerpt!.text.length).toBeGreaterThan(inputLimit - 3_000);
+  });
 
   it('uses a shared file version for attachment and asset references and lets the model read by intent', async () => {
     vi.resetModules();
