@@ -30,7 +30,7 @@ export function traceLogger(base: ConsoleLogger): ConsoleLogger {
   }});
 }
 
-const events = new Set(['http.server.completed','http.client.completed','agent.run.ended','observability.ready','observability.failed','asset_graph.output_issue','chat.conversation.record_failed','exception']);
+const events = new Set(['http.server.completed','http.client.completed','agent.run.ended','agent.pod.drain_started','agent.pod.drain_completed','agent.pod.drain_timed_out','observability.ready','observability.failed','asset_graph.output_issue','chat.conversation.record_failed','exception']);
 const outcomes = new Set(['success','aborted','redirect','client_error','server_error','http_error','business_error','network_error','timeout','cancelled','response_error','error','abort','interrupted','suspend','limit','blocked','unknown']);
 const errorTypes = new Set(['Error','TypeError','RangeError','SyntaxError','AbortError','TimeoutError','MastraError','ZodError','ServerRequestError','other']);
 const errorCodes = new Set(['EADDRINUSE','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EPIPE','ABORT_ERR','SERVER_TIMEOUT','SERVER_REQUEST_CANCELLED','SERVER_UNAVAILABLE','SERVER_REQUEST_FAILED','SERVER_RESPONSE_INVALID','METRICS_LISTEN_FAILED','EXECUTION_FAILED']);
@@ -104,6 +104,7 @@ function safeFields(args: unknown[]): Record<string, unknown> {
       else if (key === 'step' && (value === 'extract' || value === 'select')) result[key] = value;
       else if ((key === 'validMentions' || key === 'rejectedMentions') && typeof value === 'number'
         && Number.isSafeInteger(value) && value >= 0 && value <= 1024) result[key] = value;
+      else if (key === 'pending' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) result[key] = value;
       else if ((key === 'statusCode' || key === 'durationMs') && typeof value === 'number' && Number.isFinite(value) && value >= 0) result[key] = value;
       else if (key === 'statusCode' && value === 'none') result[key] = value;
       else if (key === 'code' && typeof value === 'string' && (errorCodes.has(value) || graphOutputCodes.has(value))) result[key] = value;
