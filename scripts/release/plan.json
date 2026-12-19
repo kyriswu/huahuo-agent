@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261219-studio-skill-labels",
-  "baseRevision": "b55ab59468094e2555078585d60e018983f95b6a",
+  "id": "20261219-graph-semantic-extraction",
+  "baseRevision": "c619bb2b8ca3554925e5291feee975ced7330330",
   "services": [
     "agent"
   ],
@@ -13,18 +13,13 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/index.ts",
-      "src/mastra/routes/chat-asset-reference.ts",
-      "src/mastra/tools/read-chat-materials.ts",
-      "src/server/chat-attachment-client.ts",
-      "src/studio/public-prefix.ts",
-      "src/studio/skill-labels.ts"
+      "src/mastra/routes/asset-graph.ts"
     ],
     "changes": []
   },
   "compatibility": {
     "database": true,
-    "api": true,
+    "api": false,
     "configuration": true,
     "skills": true
   },
