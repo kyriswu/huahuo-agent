@@ -12,13 +12,13 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
       {text: '仁与克己复礼', evidence: '克己复礼为仁。', extraEvidence: ['并不存在','仁者爱人。','学而时习之。','见贤思齐。','知者不惑。','己所不欲勿施于人。']},
       {text: '失去根据的说法', evidence: '未出现的内容'},
     ]},
-    {selected: [0]},
+    {selected: [0], displayPriorities: [2]},
     {items: [{text:'错误引用', evidence:'未出现'}]},
     {items: [{text:'比较解释所需的假设',evidence:'优先考虑需要更少假设的解释。'}]},
   ];
   const expected = [
     {items: [{text: '仁与克己复礼', evidence: '克己复礼为仁。', extraEvidence: ['仁者爱人。','学而时习之。','见贤思齐。','知者不惑。']}]},
-    {selected: [0]},
+    {selected: [0], displayPriorities: [2]},
     null,
     {items: [{text:'比较解释所需的假设',evidence:'优先考虑需要更少假设的解释。'}]},
   ];
