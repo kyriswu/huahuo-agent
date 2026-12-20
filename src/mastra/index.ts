@@ -15,6 +15,7 @@ import { createChatAssetReferenceMiddleware } from './routes/chat-asset-referenc
 import { huoxPresentationMiddleware } from './routes/huox-presentation.ts';
 import { huoxConversationMiddleware } from './huox-conversation-record.ts';
 import { chatAttachmentMiddleware } from './routes/chat-attachments.ts';
+import { createChatAgentTurnMiddleware } from './routes/chat-agent-turns.ts';
 import { createImageInterpretationRoute } from './routes/image-interpretations.ts';
 import { huahuoRagQueryTool } from './tools/huahuo-rag-query-tool.ts';
 import { weatherTool } from './tools/weather-tool.ts';
@@ -74,7 +75,8 @@ export const mastra = new Mastra({
     middleware: [createPodControlMiddleware(podLifecycle, mastraConfig.podDrainTimeoutMs),
       createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production',
       [...Object.values(creativeAgents), deepPositioningAgent]), traceMiddleware,
-      studioGateway.middleware, huahuoAuthMiddleware, createPodMiddleware(), huoxPresentationMiddleware, huoxConversationMiddleware, chatAttachmentMiddleware, createChatAssetReferenceMiddleware(huoxAgent)],
+      studioGateway.middleware, huahuoAuthMiddleware, createPodMiddleware(), huoxPresentationMiddleware,
+      createChatAgentTurnMiddleware(huoxAgent),huoxConversationMiddleware,chatAttachmentMiddleware,createChatAssetReferenceMiddleware(huoxAgent)],
   },
   agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
   tools: { huahuoRagQueryTool, weatherTool, ...deepseekWebTools },

@@ -763,6 +763,146 @@ describe('Mastra runtime compatibility', () => {
     }
   });
 
+  it('accepts an attachment turn outside Mastra and dispatches it only once on a second runtime', async () => {
+    vi.resetModules();
+    const serverBaseUrl = 'http://127.0.0.1:44112';
+    const modelBaseUrl = 'http://127.0.0.1:44111/v1';
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', modelBaseUrl);
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', serverBaseUrl);
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const owner = randomUUID(), session = randomUUID(), threadId = randomUUID();
+    const runId = randomUUID(), resourceId = randomUUID(), taskId = randomUUID(), dispatchId = randomUUID();
+    const prompt = '请告诉我文件里记录的元素';
+    const text = '验收文件记录的元素为 Zirconium。';
+    const input = { threadId, runId, prompt, attachments: [{ resourceId }] };
+    const receipt = { resourceId, fileName: 'fixture.pdf', mimeType: 'application/pdf', kind: 'document', taskId };
+    let state = 'preparing', admitted = false, claimed = false;
+    const modelRequests: ChatRequest[] = [];
+    const scopedCalls: string[] = [];
+    const reply = (data: unknown, status = 200) => Response.json({ success: true, data, traceId: 'attachment-handoff' }, { status });
+    const rejected = () => Response.json({ success: false, error: { code: 'CHAT_AGENT_DISPATCH_STALE' },
+      traceId: 'attachment-handoff' }, { status: 409 });
+    const status = () => ({ ...input, attachments: [{ ...receipt, state: state === 'preparing' ? 'processing' : 'ready' }],
+      state, createdAt: new Date().toISOString(), errorCode: null });
+    vi.stubGlobal('fetch', vi.fn(async (raw: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(raw, init);
+      if (request.url === modelBaseUrl + '/chat/completions') {
+        const body = await request.json() as ChatRequest;
+        modelRequests.push(body);
+        if (body.messages.some(message => message.role === 'tool')) {
+          expect(JSON.stringify(body)).toContain(text);
+          return chatResponse(body, { role: 'assistant', content: '文件记录的是 Zirconium。' }, 'stop');
+        }
+        return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: 'read-fixture', type: 'function', function: { name: 'readChatMaterials', arguments: '{}' },
+        }] }, 'tool_calls');
+      }
+      const route = request.url.slice(serverBaseUrl.length);
+      expect(request.headers.get('x-huahuo-user-id')).toBe(owner);
+      expect(request.headers.get('x-huahuo-session-id')).toBe(session);
+      const body = await request.json();
+      if (route === '/internal/v1/chat/agent-turns/submit') {
+        expect(body).toEqual(input);
+        admitted = true;
+        return reply(status(), 202);
+      }
+      if (route === '/internal/v1/chat/agent-turns/status') {
+        expect(admitted).toBe(true);
+        expect(body).toMatchObject({ threadId, runId });
+        return reply(status());
+      }
+      if (route === '/internal/v1/chat/agent-turns/claim') {
+        expect(body).toMatchObject({ threadId, runId });
+        if (!admitted || claimed || state !== 'queued') return rejected();
+        expect(body).toEqual({ threadId, runId, dispatchId, request: { prompt, attachments: input.attachments } });
+        claimed = true;
+        state = 'generating';
+        return reply({ accepted: true });
+      }
+      expect(claimed).toBe(true);
+      expect(request.headers.get('x-huahuo-chat-run-id')).toBe(runId);
+      expect(request.headers.get('x-huahuo-chat-execution')).toBe(dispatchId);
+      scopedCalls.push(route);
+      if (route === '/internal/v1/chat/attachments/refs') {
+        expect(body).toEqual({ threadId, messageId: runId, attachments: input.attachments, action: 'commit' });
+        return reply({ attachments: [{ ...receipt, state: 'ready' }] });
+      }
+      if (route === '/internal/v1/chat/attachments/read') {
+        expect(body).toMatchObject({ threadId, messageId: runId, resourceId });
+        return reply({ ...receipt, state: 'ready', text, totalChars: [...text].length, truncated: false });
+      }
+      if (route === '/internal/v1/chat/conversations/record') {
+        expect(body).toMatchObject({ conversationId: threadId });
+        return reply({ conversationId: threadId });
+      }
+      throw new Error('Unexpected fixture route: ' + route);
+    }));
+    const createRuntime = async (id: string) => {
+      vi.resetModules();
+      const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+      const { createChatAgentTurnMiddleware } = await import('../src/mastra/routes/chat-agent-turns.ts');
+      const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+      const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+      const { huoxConversationMiddleware } = await import('../src/mastra/huox-conversation-record.ts');
+      const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+      const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+      const storage = await chatFixtureStorage(id);
+      let api: Awaited<ReturnType<typeof createHonoServer>>;
+      const runtime = new Mastra({
+        agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false,
+        server: { auth, middleware: [identity, huoxPresentationMiddleware,
+          createChatAgentTurnMiddleware(huoxAgent, (body, headers, signal) =>
+            api.request('/api/agents/huox/stream', { method: 'POST', headers, signal, body: JSON.stringify(body) })),
+          huoxConversationMiddleware, createChatAssetReferenceMiddleware(huoxAgent)] },
+      });
+      api = await createHonoServer(runtime);
+      return { api, close: async () => { await runtime.shutdown(); if ('close' in storage) await storage.close(); } };
+    };
+    const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': session, 'x-huahuo-auth-method': 'bearer' };
+    const post = (api: Awaited<ReturnType<typeof createHonoServer>>, path: string, body: unknown, extra = {}) =>
+      api.request(path, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+    const first = await createRuntime('attachment-handoff-old');
+    try {
+      const accepted = await post(first.api, '/api/chat/agent-turns/submit', input);
+      expect(accepted.status).toBe(202);
+      expect(await accepted.json()).toMatchObject({ state: 'preparing', runId });
+      expect(modelRequests).toHaveLength(0);
+    } finally { await first.close(); }
+
+    const second = await createRuntime('attachment-handoff-new');
+    try {
+      const waiting = await post(second.api, '/api/chat/agent-turns/status', { threadId, runId });
+      expect(await waiting.json()).toMatchObject({ state: 'preparing' });
+      const native = { runId, memory: { thread: threadId }, messages: [{ id: runId, role: 'user',
+        parts: [{ type: 'text', text: prompt }], metadata: { attachments: input.attachments } }] };
+      expect((await post(second.api, '/api/agents/huox/stream', native)).status).toBe(409);
+      state = 'queued';
+      const result = await post(second.api, '/api/chat/agent-turns/dispatch', native, { 'x-huahuo-chat-dispatch': dispatchId });
+      const wire = await result.text();
+      expect(result.status, wire).toBe(200);
+      expect(wire).toContain('文件记录的是 Zirconium');
+      expect(modelRequests).toHaveLength(2);
+      expect(scopedCalls).toContain('/internal/v1/chat/attachments/read');
+      state = 'succeeded';
+      expect((await post(second.api, '/api/chat/agent-turns/dispatch', native, { 'x-huahuo-chat-dispatch': dispatchId })).status).toBe(409);
+      expect((await post(second.api, '/api/agents/huox/stream', native)).status).toBe(409);
+      const history = await second.api.request('/api/memory/threads/' + threadId + '/messages?agentId=huox&perPage=100&orderBy=' + encodeURIComponent(JSON.stringify({ field: 'createdAt', direction: 'DESC' })), { headers });
+      const saved = await history.json() as { messages: Array<{id: string; role: string; content: { metadata?: { huahuoFinishReason?: string } }}> };
+      expect(saved.messages[0]?.role).toBe('user');
+      expect(saved.messages.filter(item => item.role === 'user').map(item => item.id)).toEqual([runId]);
+      expect(saved.messages.filter(item => item.content.metadata?.huahuoFinishReason === 'stop')).toHaveLength(1);
+      expect(JSON.stringify(saved)).toContain('文件记录的是 Zirconium');
+      const observed = await post(second.api, '/api/agents/huox/observe', { runId });
+      expect(await observed.text()).toContain('文件记录的是 Zirconium');
+      expect(modelRequests).toHaveLength(2);
+    } finally { await second.close(); }
+  });
+
   it('passes the prepared original and text to the model while native history keeps attachment IDs', async () => {
     const modelBaseUrl = 'http://127.0.0.1:44111/v1';
     const serverBaseUrl = 'http://127.0.0.1:44112';
