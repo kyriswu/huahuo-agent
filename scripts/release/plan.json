@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261220-asset-graph-display-priority-agent",
-  "baseRevision": "eccd618da8bf45baca44d1f61354d7bb5961959c",
+  "id": "20261220-chat-attachment-handoff",
+  "baseRevision": "c2cd47272727f4a09382701145099f0705436701",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/asset-graph.ts"
+      "src/mastra/routes/chat-agent-turns.ts",
+      "src/server/http-client.ts",
+      "src/auth/chat-execution.ts"
     ],
     "changes": []
   },
