@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readTrustedIdentity, trustedIdentityHeaders, type TrustedHuahuoIdentity } from '../auth/trusted-identity.js';
+import { chatExecution } from '../auth/chat-execution.js';
 import { traceHeaders, validTraceId } from '../trace.js';
 import { resolveHuahuoServerBaseUrl } from './base-url.js';
 import { context, propagation, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
@@ -64,6 +65,11 @@ export class ServerHttpClient {
       const identity = readTrustedIdentity(trustedIdentityHeaders(options.identity));
       for (const [name, value] of Object.entries(trustedIdentityHeaders(identity))) {
         headers.set(name, value);
+      }
+      const execution=chatExecution.getStore();
+      if(execution?.userId===identity.userId&&execution.sessionId===identity.sessionId) {
+        headers.set('x-huahuo-chat-run-id',execution.runId);
+        headers.set('x-huahuo-chat-execution',execution.dispatchId);
       }
     }
     if (options.idempotencyKey) headers.set('x-idempotency-key', options.idempotencyKey);
