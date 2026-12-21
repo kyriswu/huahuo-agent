@@ -131,8 +131,12 @@ describe('Mastra runtime compatibility', () => {
       expect(notifications).toHaveLength(2);
       expect(notifications[0]).toEqual(notifications[1]);
       expect(notifications[0].title).toBe('第一轮测试');
+      expect((await nativeStorage!.getThreadById({ threadId: thread }))?.title).toBe('第一轮测试');
+      await nativeStorage!.updateThread({ id: thread, title: '手动命名' });
       await new Promise(resolve => setTimeout(resolve, 10));
       await send('第二轮测试', false);
+      expect((await nativeStorage!.getThreadById({ threadId: thread }))?.title).toBe('手动命名');
+      expect(modelCalls).toBe(2);
       expect(notifications).toHaveLength(3);
       expect(notifications[2].title).toBe('第一轮测试');
       expect(Date.parse(notifications[2].messageAt)).toBeGreaterThan(Date.parse(notifications[0].messageAt));
