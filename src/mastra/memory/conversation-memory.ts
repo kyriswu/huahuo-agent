@@ -14,6 +14,13 @@ export function isHuoxDelegationThread(id: string, metadata?: Record<string, unk
 export class ConversationMemory extends Memory {
   protected readonly purpose: 'chat' | 'positioning' = 'chat';
 
+  // Only the model's history reader needs the entire thread. Keep Mastra's
+  // ownership and branch checks, and leave explicit API pagination untouched.
+  protected override getMessageHistoryReader(): ReturnType<Memory['getMessageHistoryReader']> {
+    const read = super.getMessageHistoryReader();
+    return input => read({ ...input, perPage: false });
+  }
+
   private checkPurpose(metadata?: Record<string, unknown>) {
     let purpose = metadata?.huahuoPurpose;
     if (typeof metadata?.workingMemory === 'string') {

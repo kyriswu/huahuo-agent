@@ -5,15 +5,20 @@ import { z } from 'zod';
 import { getTrustedIdentity } from '../../auth/mastra-auth.js';
 import { attachmentPointerSchema, ChatAttachmentClient, fileReadResultSchema,
   type FileReadResult, type VersionedFileSelection } from '../../server/chat-attachment-client.js';
-import { ServerRequestError } from '../../server/http-client.js';
 import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.ts';
-import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn } from '../chat-attachment-turn.ts';
+import { chatMaterialTurn, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
 import { recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
 
 const pointersSchema = z.array(attachmentPointerSchema.strip()).min(1).max(9);
-const historyAssetSchema = chatAssetReferenceSchema.strip();
 const uuid = z.string().uuid();
+const documentVersion = z.string().regex(/^[a-f0-9]{64}$/u).optional();
+const historyAssetSchema = chatAssetReferenceSchema.extend({
+  title: z.string().optional(), documentVersion, partRevisionId: uuid.optional(),
+}).strip();
+const historyAttachmentsSchema = z.array(attachmentPointerSchema.extend({
+  fileName: z.string().optional(), kind: z.enum(['image', 'document']).optional(), documentVersion,
+}).strip());
 
 const messagesSchema = z.object({
   runId: z.string().optional(),
@@ -34,7 +39,7 @@ function belongs(source: MastraDBMessage | undefined, threadId: string, userId: 
 }
 
 function historyAttachments(message: MastraDBMessage) {
-  const parsed = pointersSchema.safeParse(message.content.metadata?.attachments);
+  const parsed = historyAttachmentsSchema.safeParse(message.content.metadata?.attachments);
   return parsed.success ? parsed.data : [];
 }
 
@@ -47,7 +52,7 @@ function privateInquirySource(message: MastraDBMessage) {
 
 async function inheritedMessage(memory: Memory, threadId: string, userId: string) {
   const { messages } = await memory.recall({
-    resourceId: userId, threadId, perPage: 20, includeTotal: false, orderBy: { field: 'createdAt', direction: 'DESC' },
+    resourceId: userId, threadId, perPage: false, includeTotal: false, orderBy: { field: 'createdAt', direction: 'DESC' },
   });
   const history = messages.filter(message => belongs(message, threadId, userId))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
@@ -77,12 +82,14 @@ async function inheritedMessage(memory: Memory, threadId: string, userId: string
   }
 }
 
-function canSkipUnavailable(error: unknown) {
-  return error instanceof ServerRequestError && [404, 409, 410].includes(error.status ?? 0);
+// A manifest can be shared by parallel reads of this one resource during this turn only.
+function onDemand(load: () => Promise<LoadedDocument>) {
+  let current: Promise<LoadedDocument> | undefined;
+  return () => current ??= load();
 }
 
 function documentReader(initial: FileReadResult, signal: AbortSignal,
-  request: (selection: VersionedFileSelection, signal: AbortSignal) => Promise<unknown>): Pick<ChatDocument, 'file' | 'read'> {
+  request: (selection: VersionedFileSelection, signal: AbortSignal) => Promise<unknown>): Pick<LoadedDocument, 'file' | 'read'> {
   const file = fileReadResultSchema.parse(initial);
   if (file.mode !== 'summary') throw new Error('FILE_DOCUMENT_READ_INVALID');
   return {
@@ -140,8 +147,8 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
       return Response.json({ error: { code } }, { status: 404 });
     }
 
-    let asset = parsedAsset.success ? parsedAsset.data : undefined;
-    let pointers = parsedFiles.success ? parsedFiles.data : [];
+    let asset: z.infer<typeof historyAssetSchema> | undefined = parsedAsset.success ? parsedAsset.data : undefined;
+    let pointers: z.infer<typeof historyAttachmentsSchema> = parsedFiles.success ? parsedFiles.data : [];
     let sourceMessage: MastraDBMessage | undefined;
     let privateInquiry = false;
     if (!explicit && thread) {
@@ -187,25 +194,28 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     };
     try {
       if (asset) {
-        try {
-          const result = await client.readAsset(asset.contentAssetId, signal);
-          if (result.contentAssetId !== asset.contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
-          const contentAssetId = result.contentAssetId;
-          turn.documents.push({ label: '资产', title: result.title, text: result.text, contentAssetId,
+        const { contentAssetId, documentVersion, partRevisionId } = asset;
+        const label = '资产';
+        const resolve = onDemand(async () => {
+          const result = await client.readAsset(contentAssetId, signal);
+          if (result.contentAssetId !== contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
+          if ((documentVersion && documentVersion !== result.documentVersion) ||
+              (partRevisionId && partRevisionId !== result.partRevisionId)) throw new Error('FILE_DOCUMENT_VERSION_CHANGED');
+          if (explicit) turn.assetReference = { ...asset, contentAssetId, title: result.title,
+            documentVersion: result.documentVersion, partRevisionId: result.partRevisionId };
+          return { label, title: result.title, text: result.text, truncated: result.truncated, contentAssetId,
             ...(result.documentVersion && documentReader(result, signal, async (selection, readSignal) => {
               const read = await client.readAsset(contentAssetId, readSignal, selection);
               if (read.contentAssetId !== contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
+              if (read.partRevisionId !== result.partRevisionId) throw new Error('FILE_DOCUMENT_VERSION_CHANGED');
               return read;
             })),
-          });
-          if (explicit) turn.assetReference = { ...asset, title: result.title };
-        } catch (error) {
-          if (explicit || !canSkipUnavailable(error)) throw error;
-        }
+          };
+        });
+        turn.documents.push(explicit ? await resolve() : { label, title: asset.title ?? label, kind: 'document', resolve });
       }
       if (pointers.length) {
-        const messageId = sourceMessage?.id ?? message.id!;
-        const refs = { threadId, messageId };
+        const refs = { threadId, messageId: sourceMessage?.id ?? message.id! };
         if (explicit) {
           const committed = await client.commit({ ...refs, attachments: pointers }, signal);
           if (committed.attachments.length !== pointers.length) throw new Error('CHAT_ATTACHMENT_INVALID');
@@ -216,30 +226,34 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
           });
         }
         const items = await Promise.all(pointers.map(async (pointer, index) => {
+          const { resourceId, documentVersion } = pointer;
           const receipt = turn.attachments?.[index];
-          if (receipt?.kind === 'image' && receipt.url) return receipt as typeof receipt & {kind: 'image'; url: string};
-          try {
-            return await client.read({ ...refs, resourceId: pointer.resourceId }, signal);
-          } catch (error) {
-            if (explicit || !canSkipUnavailable(error)) throw error;
-          }
-        }));
-        for (const [index, item] of items.entries()) {
-          if (!item) continue;
-          if (item.resourceId !== pointers[index]?.resourceId) throw new Error('CHAT_ATTACHMENT_INVALID');
           const label = '附件' + (index + 1);
-          if (item.kind === 'image' && item.url) {
-            turn.images.push({ label, title: item.fileName, url: new URL(item.url), mediaType: item.mimeType });
-          } else if ('text' in item) {
-            const resourceId = item.resourceId;
-            turn.documents.push({ label, title: item.fileName, text: item.text,
+          const resolve = onDemand(async () => {
+            const item = receipt?.kind === 'image' && receipt.url ? receipt
+              : await client.read({ ...refs, resourceId }, signal);
+            if (item.resourceId !== resourceId || (pointer.kind && pointer.kind !== item.kind))
+              throw new Error('CHAT_ATTACHMENT_INVALID');
+            const title = item.fileName;
+            if (item.kind === 'image' && 'url' in item && item.url) {
+              return { label, title, text: '已附原图。', image: { url: new URL(item.url), mediaType: item.mimeType } };
+            }
+            if (!('text' in item)) throw new Error('CHAT_ATTACHMENT_INVALID');
+            if (documentVersion && item.documentVersion !== documentVersion) throw new Error('FILE_DOCUMENT_VERSION_CHANGED');
+            if (receipt) receipt.documentVersion = item.documentVersion;
+            return { label, title, text: item.text, truncated: item.truncated,
               ...(item.documentVersion && documentReader(item, signal, async (selection, readSignal) => {
                 const read = await client.read({ ...refs, resourceId, ...selection }, readSignal);
                 if (read.resourceId !== resourceId || read.kind !== 'document') throw new Error('CHAT_ATTACHMENT_INVALID');
                 return read;
               })),
-            });
-          }
+            };
+          });
+          return explicit ? resolve() : { label, title: pointer.fileName ?? label, kind: pointer.kind ?? 'document', resolve };
+        }));
+        for (const item of items) {
+          if ('image' in item && item.image) turn.images.push({ label: item.label, title: item.title, ...item.image });
+          else turn.documents.push(item);
         }
       }
     } catch (error) {

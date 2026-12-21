@@ -27,9 +27,11 @@ export const readChatMaterials = createTool({
     if (mode === 'search' ? !query : query !== undefined || limit !== undefined)
       throw new Error('FILE_DOCUMENT_QUERY_INVALID');
 
-    const materials: MaterialRead[] = await Promise.all(documents.map(async document => {
+    const materials: MaterialRead[] = await Promise.all(documents.map(async reference => {
+      const document = 'resolve' in reference ? await reference.resolve() : reference;
       const { label, title, contentAssetId } = document;
-      if (mode === 'summary') return { label, title, contentAssetId, text: document.text, file: document.file };
+      if (mode === 'summary') return { label, title, contentAssetId, text: document.text, file: document.file,
+        image: document.image, truncated: document.truncated };
       if (!document.read) throw new Error('FILE_DOCUMENT_READ_UNSUPPORTED');
       const file = await document.read(selection, context?.abortSignal);
       return { label, title, contentAssetId, text: file.text, file };

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
 
 const body = z.object({
-  prompt: z.string().trim().min(1).max(10_000),
+  prompt: z.string().trim().min(1),
   imageUrl: z.string().max(8192).url().refine(value => {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password && !url.port
@@ -32,7 +32,6 @@ export function createImageInterpretationRoute(testGenerate?: Generate) {
       try {
         if (!context.req.header('content-type')?.startsWith('application/json')) return error('IMAGE_INTERPRETATION_INPUT_INVALID', 400);
         const raw = await context.req.text();
-        if (Buffer.byteLength(raw) > 80_000) return error('IMAGE_INTERPRETATION_INPUT_INVALID', 400);
         input = body.parse(JSON.parse(raw));
       } catch { return error('IMAGE_INTERPRETATION_INPUT_INVALID', 400); }
 
@@ -59,7 +58,7 @@ export function createImageInterpretationRoute(testGenerate?: Generate) {
           text = result.text;
         }
         signal.throwIfAborted();
-        if (!text.trim() || text.length > 10_000 || text.includes('\u0000')) throw new Error('INVALID_OUTPUT');
+        if (!text.trim() || text.includes('\u0000')) throw new Error('INVALID_OUTPUT');
         return Response.json({ text: text.trim() }, { headers: { 'cache-control': 'no-store' } });
       } catch {
         return signal.aborted && signal.reason instanceof Error && signal.reason.name === 'TimeoutError'

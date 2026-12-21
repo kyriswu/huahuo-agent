@@ -13,6 +13,8 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
+      ".env.example",
+      "src/mastra/config.ts",
       "src/mastra/agents/huox.ts",
       "src/mastra/agents/huox-asset-scope.ts",
       "src/mastra/chat-attachment-turn.ts",

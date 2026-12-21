@@ -12,7 +12,7 @@ import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
 import { agentModel } from '../model-config.ts';
 import { deepseekWebTools, urlFetch } from '../tools/mcp/index.ts';
 import { readLanguageStyle } from '../tools/read-language-style.ts';
-import { attachmentHandoff } from '../chat-attachment-turn.ts';
+import { attachmentHandoff, pastMaterialReads } from '../chat-attachment-turn.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
 
 // Individual skill packages supply the method. Inquiry uses its own private handoff protocol.
@@ -32,7 +32,6 @@ const commonInstructions = [
 ].join('\n\n');
 
 const chatMemory = {
-  lastMessages: mastraConfig.memoryLastMessages,
   generateTitle: mastraConfig.memoryGenerateTitle,
 };
 
@@ -63,7 +62,7 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
       const options = isHuoxDelegationThread(thread) ? { ...chatMemory, generateTitle: false } : chatMemory;
       return { maxSteps: creativeAgentMaxSteps, memory: { thread, resource, options } };
     },
-    inputProcessors: [telemetry, attachmentHandoff,
+    inputProcessors: [telemetry, pastMaterialReads, attachmentHandoff,
       ...(id === 'creative-refinement' ? [refinementStyle] : []),
     ],
     outputProcessors: [telemetry],

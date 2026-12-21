@@ -1,7 +1,6 @@
 import type { Processor } from '@mastra/core/processors';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
-import { chatMaterialTurn, fileReadGuidance, hydrateMaterialReads, materialLabel } from '../chat-attachment-turn.ts';
-import { materialInputLimit } from '../chat-material-budget.ts';
+import { chatMaterialTurn, fileReadGuidance, hydrateMaterialReads, materialLabel, referenceGuidance } from '../chat-attachment-turn.ts';
 import { agentModel } from '../model-config.ts';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
@@ -12,8 +11,8 @@ export const huoxAssetScope = {
     const turn = chatMaterialTurn.getStore();
     if (!turn) return messages;
     const incoming = turn.messageId ?? messages.filter(message => message.role === 'user').at(-1)?.id;
-    const attachments = turn.attachments?.map(({ resourceId, fileName, mimeType, kind, sourceMessageId, pageCount }) => ({
-      resourceId, fileName, mimeType, kind, sourceMessageId, pageCount,
+    const attachments = turn.attachments?.map(({ resourceId, fileName, mimeType, kind, sourceMessageId, pageCount, documentVersion }) => ({
+      resourceId, fileName, mimeType, kind, sourceMessageId, pageCount, documentVersion,
     }));
     return messages.map(message => message.role === 'user' && message.id === incoming
       ? { ...message, content: { ...message.content, metadata: { ...message.content.metadata,
@@ -83,24 +82,16 @@ export const huoxAssetScope = {
         + '能够确定承办者时，直接调用相应的 Agent 工具。专业任务的材料阅读交给承办者，在任务书中用 [资产]、[附件1] 等标记指明获准材料和阅读范围。'
         + 'readChatMaterials 供本入口直接依据文档回答或确需阅读材料才能决定承办者时使用。同一专业任务由承办者读取材料。子 Agent 已交付且足以完成本轮任务时，按用户要求在回复中完整呈现所需成果。'
         + fileReadGuidance
-        + (turn.inherited ? '这些资料来自本会话。只有用户的问题需要这些资料时才使用。' : '本轮按用户明确添加的材料回答。')
-        + (turn.privateInquiry ? '继承材料来自个人课题探索，只供该探索任务续谈；其他专业任务不得转交其原文或附件标记。' : ''),
+        + '本轮按用户明确添加的材料回答。',
     };
+    const hint = '本轮可用材料：' + JSON.stringify(labels) + '。' + referenceGuidance
+      + (turn.privateInquiry ? '个人课题探索材料仅供原任务续谈，不得转交其他任务。' : '');
     const enriched = prompt.map((message, index) => index === latestUser && message.role === 'user'
       ? { ...message, content: [...message.content,
-        { type: 'text' as const, text: '本轮可用材料：' + JSON.stringify(labels) },
+        { type: 'text' as const, text: hint },
         ...turn.images.map(image => ({ type: 'file' as const, data: image.url, mediaType: image.mediaType })),
       ] }
       : message);
-    const inputLimit = materialInputLimit();
-    const currentTurn = [guidance, ...enriched.slice(0, latestUser).filter(message => message.role === 'system'), ...enriched.slice(latestUser)];
-    const refersToHistory = isShortContinuation(turn.userText.replace(/^所选能力：[^\n]+\n/u, '')) ||
-      /上一?[轮稿版次]|刚才|继续/u.test(turn.userText);
-    let base = turn.inherited || refersToHistory ? [guidance, ...enriched] : currentTurn;
-    // If the original conversation is already large, keep the current turn and all system instructions.
-    if (Buffer.byteLength(JSON.stringify(base)) + 2_048 + turn.images.length * 8_192 > inputLimit) {
-      base = currentTurn;
-    }
-    return { prompt: hydrateMaterialReads(base, turn, turn.images.length, undefined, inputLimit) };
+    return { prompt: hydrateMaterialReads(turn.inherited ? enriched : [guidance, ...enriched], turn) };
   },
 } satisfies Processor;

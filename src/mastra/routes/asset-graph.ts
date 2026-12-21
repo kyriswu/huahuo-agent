@@ -10,7 +10,7 @@ const candidate = z.object({
   excerpt: z.string().trim().min(2).max(240),
 }).strict();
 const inputSchema = z.discriminatedUnion('step', [
-  z.object({ step: z.literal('extract'), text: z.string().trim().min(1).max(4096) }).strict(),
+  z.object({ step: z.literal('extract'), text: z.string().trim().min(1) }).strict(),
   z.object({ step: z.literal('select'), candidates: z.array(candidate).min(1).max(8) }).strict(),
 ]);
 const evidence = z.string().trim().min(1).refine(value => Array.from(value).length <= 120 && /[\p{L}\p{N}]/u.test(value));
@@ -71,26 +71,23 @@ export function createAssetGraphRoute() {
       try {
         if (!context.req.header('content-type')?.startsWith('application/json')) return error('INVALID_INPUT', 400);
         const raw = await context.req.text();
-        if (Buffer.byteLength(raw) > 16_384) return error('INVALID_INPUT', 400);
         input = inputSchema.parse(JSON.parse(raw));
       } catch { return error('INVALID_INPUT', 400); }
       const extract = input.step === 'extract';
       const essentialOnly = extract && context.req.header('x-huahuo-graph-retry') === '1';
       const instructions = essentialOnly ? prompts.retry : prompts[input.step];
       const message = input.step === 'extract' ? input.text : JSON.stringify({ candidates: input.candidates });
-      if (Buffer.byteLength(instructions + message) + 128 > 4096) return error('INPUT_BUDGET_EXCEEDED', 400);
       const mastra = context.get('mastra');
       const logger = mastra.getLogger();
       try {
         agent ??= new LifecycleAgent({ id: 'asset-graph', name: 'Asset graph', instructions: prompts.extract,
           model: agentModel, mastra });
-        // DeepSeek counts thinking against the same generation cap as the JSON result.
         const providerOptions = agentModel.startsWith('deepseek/')
           ? { deepseek: { thinking: { type: 'disabled' as const } } }
           : undefined;
         const result = await agent.generate(message, { instructions, maxSteps: 1, providerOptions,
           abortSignal: AbortSignal.any([context.req.raw.signal, AbortSignal.timeout(30_000)]),
-          modelSettings: { maxRetries: 0, maxOutputTokens: extract ? (essentialOnly ? 512 : 1280) : 128 } });
+          modelSettings: { maxRetries: 0 } });
         if (result.finishReason !== 'stop') {
           logger.warn('asset_graph.output_issue', { step: input.step,
             code: result.finishReason === 'length' ? 'ASSET_GRAPH_OUTPUT_TRUNCATED' : 'ASSET_GRAPH_INCOMPLETE_OUTPUT' });

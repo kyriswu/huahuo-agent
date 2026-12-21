@@ -78,6 +78,21 @@ describe('internal AI template text adapter', () => {
     ]);
   });
 
+  it('preserves long source, instructions and result in both response formats', async () => {
+    const prompt = '要求'.repeat(6_500);
+    const text = '原稿'.repeat(80_000) + '末句。';
+    const route = createAiTemplateRoute(async function* (_context, received) {
+      expect(received).toMatchObject({ prompt, text });
+      yield text;
+      yield '附注。';
+    });
+    const json = await call(route, { prompt, text, stream: false });
+    expect(await json.json()).toEqual({ text: text + '附注。' });
+    const stream = await call(route, { prompt, text, stream: true });
+    expect(JSON.parse((await stream.text()).trim().split('\n').at(-1)!))
+      .toEqual({ type: 'result', text: text + '附注。' });
+  });
+
   it('terminates a failed stream without exposing provider errors', async () => {
     const route = createAiTemplateRoute(async function* () {
       yield 'partial';

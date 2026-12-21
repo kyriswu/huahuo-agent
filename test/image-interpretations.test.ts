@@ -69,9 +69,19 @@ describe('stateless single-image model adapter', () => {
     expect((await call(createImageInterpretationRoute(generate), { ...input, ...patch })).status).toBe(400);
     expect(generate).not.toHaveBeenCalled();
   });
+  it('preserves long instructions and interpretations', async () => {
+    const prompt = '素材'.repeat(15_000) + '提取文末。';
+    const text = '段落'.repeat(8_000) + '最后一行。';
+    const route = createImageInterpretationRoute(async received => {
+      expect(received.prompt).toBe(prompt);
+      return text;
+    });
+    const response = await call(route, { ...input, prompt });
+    expect(await response.json()).toEqual({ text });
+  });
   it('returns generic errors for model failures and invalid outputs', async () => {
     for (const generate of [async () => { throw new Error('secret provider detail'); },
-      async () => '', async () => 'x'.repeat(10_001), async () => 'bad\u0000text']) {
+      async () => '', async () => 'bad\u0000text']) {
       const response = await call(createImageInterpretationRoute(generate), input);
       expect(response.status).toBe(502);
       expect(await response.json()).toEqual({ error: { code: 'IMAGE_INTERPRETATION_FAILED' } });
