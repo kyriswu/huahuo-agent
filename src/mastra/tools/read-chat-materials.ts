@@ -6,7 +6,7 @@ import { attachmentHandoffKey, chatMaterialTurn, type MaterialRead } from '../ch
 
 export const readChatMaterials = createTool({
   id: 'read-chat-materials',
-  description: 'Read authorized materials by intent. Reuse existing evidence. For specific facts, themes or creative inspiration, start with search using short terms in the document language. Summary includes all chapter excerpts and may be long (summaryChars); use it for a document-wide overview or chapter list. Range reads a specific UTF-16 [startOffset, endOffset) passage. Full is for complete reading (continue via nextOffset). Choose labels; full and range require one document. Stop when evidence is sufficient.',
+  description: '按 labels 读取获准材料。range 和 full 每次选一份文档，full 用 nextOffset 续读。',
   inputSchema: fileReadSelectionSchema.extend({ labels: z.array(z.string().min(1).max(20)).min(1).max(10).optional() }).strict(),
   execute: async ({ labels, ...selection }, context) => {
     const turn = chatMaterialTurn.getStore();

@@ -789,7 +789,9 @@ describe('Mastra runtime compatibility', () => {
       expect(await unrelated.text()).toContain('独立回答');
       expect(reads).toHaveLength(1);
       const nextPrompt = JSON.stringify(starts.at(-1)!.messages);
-      expect(nextPrompt).toContain('仅在任务需要且已有信息不足时');
+      expect(nextPrompt).toContain('仅在需要补充资料时调用 readChatMaterials');
+      expect(nextPrompt).toContain('文章和转写用 summary');
+      expect(nextPrompt).not.toContain('文档查细节');
       expect(nextPrompt).toContain('售后政策');
       expect(nextPrompt).not.toContain(prefix);
       expect(nextPrompt).not.toContain('receiptId');
@@ -1410,6 +1412,24 @@ describe('Mastra runtime compatibility', () => {
   }, 20_000);
 
 
+  it('only describes the relevant read modes once per type without fetching the references', async () => {
+    const { materialPrompt } = await import('../src/mastra/chat-attachment-turn.ts');
+    const resolve = vi.fn(async () => { throw new Error('must not read while building the hint'); });
+    const file = { label: '附件1', title: '资料.pdf', kind: 'document' as const, resolve };
+    const photo = { label: '附件2', title: '照片.jpg', kind: 'image' as const, resolve };
+    const attached = materialPrompt([], [{ ...photo, url: new URL('https://example.com/1'), mediaType: 'image/jpeg' }]);
+    expect(attached).toContain('图片已附');
+    expect(attached).not.toContain('readChatMaterials');
+    const historical = materialPrompt([photo]);
+    expect(historical).toContain('查看历史原图用 summary');
+    expect(historical).not.toContain('search');
+    const mixed = materialPrompt([file, photo, { ...file, label: '附件3', title: '合同.docx' }]);
+    expect(mixed.match(/search/g)).toHaveLength(1);
+    expect(mixed).toContain('查看历史原图用 summary');
+    expect(mixed).not.toContain('文章和转写');
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
   it('forwards an entire authorized read only to the turn holding its receipt', async () => {
     const { hydrateMaterialReads } = await import('../src/mastra/chat-attachment-turn.ts');
     const text = '原文💡'.repeat(150_000) + '请保留的原文末句。';
@@ -1472,6 +1492,8 @@ describe('Mastra runtime compatibility', () => {
           specialtyRequests.push(body);
           if (!toolResults.length) {
             expect(currentText).toContain(documentId);
+            expect(currentText).toContain('文档查细节用 search');
+            expect(currentText).not.toContain('查看历史原图');
             expect(currentText.replaceAll('\\"', '"')).toContain('"summaryChars":' + summary.length);
             expect(currentText).not.toContain('整体概览。');
             expect(currentText).not.toContain(leading);

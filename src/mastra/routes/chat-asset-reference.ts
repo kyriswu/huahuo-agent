@@ -6,7 +6,7 @@ import { getTrustedIdentity } from '../../auth/mastra-auth.js';
 import { attachmentPointerSchema, ChatAttachmentClient, fileReadResultSchema,
   type FileReadResult, type VersionedFileSelection } from '../../server/chat-attachment-client.js';
 import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.ts';
-import { chatMaterialTurn, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
+import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
 import { recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
 
@@ -212,7 +212,8 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
             })),
           };
         });
-        turn.documents.push(explicit ? await resolve() : { label, title: asset.title ?? label, kind: 'document', resolve });
+        turn.documents.push(explicit ? await resolve() : { label, title: asset.title ?? label,
+          kind: documentVersion ? 'document' : 'text', resolve });
       }
       if (pointers.length) {
         const refs = { threadId, messageId: sourceMessage?.id ?? message.id! };
@@ -225,7 +226,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
             return { ...receipt, sourceMessageId: pointer.sourceMessageId };
           });
         }
-        const items = await Promise.all(pointers.map(async (pointer, index) => {
+        const items = await Promise.all(pointers.map(async (pointer, index): Promise<ChatDocument> => {
           const { resourceId, documentVersion } = pointer;
           const receipt = turn.attachments?.[index];
           const label = '附件' + (index + 1);
@@ -249,7 +250,8 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
               })),
             };
           });
-          return explicit ? resolve() : { label, title: pointer.fileName ?? label, kind: pointer.kind ?? 'document', resolve };
+          return explicit ? resolve() : { label, title: pointer.fileName ?? label,
+            kind: pointer.kind === 'image' ? 'image' : documentVersion ? 'document' : 'text', resolve };
         }));
         for (const item of items) {
           if ('image' in item && item.image) turn.images.push({ label: item.label, title: item.title, ...item.image });
