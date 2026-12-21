@@ -420,6 +420,7 @@ describe('Mastra runtime compatibility', () => {
       expect(first.delegated).toEqual(['agent-video-analysis']);
       const firstRequest = parentRequests[automaticStart]!;
       expect(toolChoice(firstRequest)).toBe('auto');
+      if (provider === 'deepseek') expect(firstRequest.thinking).toBeUndefined();
       const automaticallyAvailable = firstRequest.tools!.map(tool => tool.function.name)
         .filter(name => name.startsWith('agent-')).sort();
       expect(automaticallyAvailable).toEqual(allSpecialists);
@@ -765,6 +766,7 @@ describe('Mastra runtime compatibility', () => {
       expect(scopedStart.tools?.map(tool => tool.function.name)).toContain('readChatMaterials');
       expect(scopedStart.tools?.map(tool => tool.function.name)).not.toContain('huahuoRagQueryTool');
       expect(scopedStart.tool_choice).toBe('auto');
+      expect(scopedStart.thinking).toBeUndefined();
       expect(starts[0]?.thinking).toBeUndefined();
       expect(JSON.stringify(modelRequests.at(-1)?.messages.at(-1))).toContain(prefix);
       const continued = await send([{ id: randomUUID(), role: 'user', content: '补充一下截止时间' }]);

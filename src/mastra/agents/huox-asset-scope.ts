@@ -44,7 +44,6 @@ export const huoxAssetScope = {
     const attempted = target && steps.some(step => step.toolCalls.some(call => call.toolName === target));
 
     const available = activeTools ?? Object.keys(tools ?? {});
-    const explicitDocuments = turn && !turn.inherited && turn.documents.length > 0;
     const names = available.filter(name => {
       if (name === materialToolName) return !!turn?.documents.length;
       if (isSpecialistTool(name)) return !ambiguous && (!target || (!attempted && name === target));
@@ -63,9 +62,8 @@ export const huoxAssetScope = {
             + (ambiguous ? '本轮短指令可能指向不同任务，请用户指明需要续做哪一个。'
               : '续谈沿用原任务及子会话中的已交付结果，明确的其他任务重新分派。') }],
       }),
-      // DeepSeek named tool choice requires disabled thinking. Keep the same
-      // mode through the parent turn, including the final response.
-      ...((target || explicitDocuments) && agentModel.startsWith('deepseek/') && {
+      // DeepSeek named tool choice requires disabled thinking throughout that turn.
+      ...(target && agentModel.startsWith('deepseek/') && {
         providerOptions: { ...providerOptions, deepseek: { ...providerOptions?.deepseek, thinking: { type: 'disabled' } } },
       }),
     };
