@@ -40,10 +40,10 @@ const completePrefix = ({ text, totalChars, truncated }: z.infer<z.ZodObject<typ
   [...text].length === Math.min(totalChars, 50_000) && truncated === (totalChars > 50_000);
 export const fileReadSelectionSchema = z.object({
   mode: z.enum(['summary', 'full', 'range', 'search']).default('summary'),
-  startOffset: z.number().int().nonnegative().optional(),
-  endOffset: z.number().int().positive().optional(),
-  query: z.string().trim().min(1).max(2_000).optional(),
-  limit: z.number().int().min(1).max(50).optional(),
+  startOffset: z.number().int().nonnegative().optional().describe('UTF-16 start position for range, or the nextOffset from a previous full read.'),
+  endOffset: z.number().int().positive().optional().describe('Exclusive UTF-16 end position for range only.'),
+  query: z.string().trim().min(1).max(2_000).optional().describe('For search only. One short keyword or contiguous phrase in the document language.'),
+  limit: z.number().int().min(1).max(50).optional().describe('For search only. Maximum hits to return; start with a few relevant hits.'),
 });
 export type FileReadSelection = z.infer<typeof fileReadSelectionSchema>;
 export type VersionedFileSelection = FileReadSelection & { documentVersion: string };
