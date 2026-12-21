@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261220-chat-attachment-handoff",
-  "baseRevision": "c2cd47272727f4a09382701145099f0705436701",
+  "id": "20261222-attachment-intent",
+  "baseRevision": "2419accf6c03cd3f6e3a20c9a700f0e365bd73c3",
   "services": [
     "agent"
   ],
@@ -13,9 +13,11 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/routes/chat-agent-turns.ts",
-      "src/server/http-client.ts",
-      "src/auth/chat-execution.ts"
+      "src/mastra/agents/huox.ts",
+      "src/mastra/agents/huox-asset-scope.ts",
+      "src/mastra/chat-attachment-turn.ts",
+      "src/mastra/tools/read-chat-materials.ts",
+      "src/server/chat-attachment-client.ts"
     ],
     "changes": []
   },
