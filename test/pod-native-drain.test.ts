@@ -55,6 +55,8 @@ it.each(['App', 'Studio'])('drains disconnected %s runs through persistence and 
   const finishRecord = deferred();
   const titleCalled = deferred();
   const finishTitle = deferred();
+  const summaryCalled = deferred();
+  const finishSummary = deferred();
   let modelCalls = 0;
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const req = new Request(input, init);
@@ -67,6 +69,14 @@ it.each(['App', 'Studio'])('drains disconnected %s runs through persistence and 
     expect(req.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
     modelCalls++;
     const body = await req.json() as { model: string; stream?: boolean; messages: Array<{ role: string; content: unknown }> };
+    if (body.messages.some(message => message.role === 'system' &&
+      String(message.content).includes('Generate a user-visible conversation summary'))) {
+      summaryCalled.resolve();
+      await finishSummary.promise;
+      return Response.json({ id: 'summary', object: 'chat.completion', created: 1, model: body.model,
+        choices: [{ index: 0, message: { role: 'assistant', content: 'First turn summary.' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+    }
     const title = body.messages.some(message => message.role === 'system' &&
       String(message.content).includes('generate a short title'));
     if (title && !body.stream) {
@@ -129,9 +139,14 @@ it.each(['App', 'Studio'])('drains disconnected %s runs through persistence and 
     expect(await Promise.race([drained, pause(30, 'waiting')])).toBe('waiting');
     if (app) finishRecord.resolve();
     else finishTitle.resolve();
+    if (app) {
+      await summaryCalled.promise;
+      expect(await Promise.race([drained, pause(30, 'waiting')])).toBe('waiting');
+      finishSummary.resolve();
+    }
     expect(await drained).toBe(true);
     expect(await memory!.getThreadById({ threadId: thread })).toMatchObject({ title: app ? 'first turn' : 'Fixture chat title' });
-    expect(modelCalls).toBe(app ? 1 : 2);
+    expect(modelCalls).toBe(2);
 
     const history = await memory!.listMessages({ threadId: thread });
     expect(history.messages.map(message => message.role)).toEqual(['user', 'assistant']);
@@ -141,5 +156,6 @@ it.each(['App', 'Studio'])('drains disconnected %s runs through persistence and 
     finishModel.resolve();
     finishRecord.resolve();
     finishTitle.resolve();
+    finishSummary.resolve();
   }
 }, 12_000);

@@ -7,12 +7,15 @@ import { z } from 'zod';
 import { getTrustedIdentity } from '../auth/mastra-auth.js';
 import type { TrustedHuahuoIdentity } from '../auth/trusted-identity.js';
 import { logger } from '../logging.js';
-import { ServerHttpClient, ServerRequestError } from '../server/http-client.js';
+import { ServerRequestError } from '../server/http-client.js';
+import { recordConversation } from '../server/chat-conversation-client.js';
+import { generateConversationSummary } from './huox-conversation-summary.js';
+import { podLifecycle } from './pod-lifecycle.js';
 
 interface ConversationTurn {
   identity: TrustedHuahuoIdentity;
   threadId: string;
-  messageId: string;
+  messageId?: string;
   title: string;
 }
 
@@ -28,13 +31,30 @@ const appTurn = z.object({
   })).length(1),
 });
 
-/** Only the App's native HuoX parent stream needs a Server list entry.
- * The Server's existing chat worker already maintains its own conversations.
- */
+// Existing Server Worker requests predate App message IDs. Accept only its
+// known envelope, then validate the native saved message and its owner below.
+const workerTurn = z.object({
+  runId: z.undefined().optional(),
+  memory: z.object({ thread: z.string().uuid(), resource: z.string().uuid() }),
+  messages: z.array(z.object({ role: z.literal('user'),
+    content: z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().optional() }))]),
+  })).length(1),
+});
+
+/** App and Server Worker parent streams share the same list/summary receipt. */
 export const huoxConversationMiddleware: Middleware = async (context, next) => {
   if (context.req.method !== 'POST' || context.req.path !== '/api/agents/huox/stream') return next();
-  const parsed = appTurn.safeParse(await context.req.raw.clone().json().catch(() => null));
-  if (!parsed.success || parsed.data.messages[0].id !== parsed.data.runId) return next();
+  const body: unknown = await context.req.raw.clone().json().catch(() => null);
+  const parsed = appTurn.safeParse(body);
+  if (!parsed.success) {
+    const worker = workerTurn.safeParse(body);
+    if (!worker.success) return next();
+    const identity = getTrustedIdentity(context.get('requestContext'));
+    if (worker.data.memory.resource !== identity.userId) return next();
+    return conversationTurn.run({ identity, threadId: worker.data.memory.thread,
+      title: titleFor(worker.data.messages[0].content) }, next);
+  }
+  if (parsed.data.messages[0].id !== parsed.data.runId) return next();
   const message = parsed.data.messages[0];
   return conversationTurn.run({
     identity: getTrustedIdentity(context.get('requestContext')),
@@ -55,39 +75,50 @@ function titleFor(content: string | { type: string; text?: string }[]): string {
   return [...text].slice(0, 48).join('') || '新聊天';
 }
 
-const conversationReceipt = z.object({ conversationId: z.string().uuid() });
-
-/** The same saved message may be reported twice if the first receipt was lost. */
-async function record(turn: ConversationTurn, message: MastraDBMessage, title: string) {
-  const client = new ServerHttpClient();
-  const input = { conversationId: turn.threadId, title, messageAt: message.createdAt.toISOString() };
-  const send = () => client.post('/internal/v1/chat/conversations/record', input, conversationReceipt,
-    { identity: turn.identity, timeoutMs: 3000 });
-  try {
-    await send();
-  } catch (error) {
-    if (!(error instanceof ServerRequestError) ||
-      !(error.kind === 'network' || error.kind === 'timeout' || error.retryable || (error.status ?? 0) >= 500)) throw error;
-    await send();
-  }
+function reportFailure(event: string, error: unknown) {
+  logger.warn(event, { outcome: 'error',
+    ...(error instanceof ServerRequestError ? { code: error.code, statusCode: error.status } : {}) });
 }
 
 /** Runs after Mastra's native message-history persistence. */
 export function conversationRecorder(memory: Memory, turn: ConversationTurn): OutputProcessor {
   return {
     id: 'huox-conversation-record',
-    async processOutputResult({ messageList }) {
-      if (!messageList.get.input.db().some(message => message.id === turn.messageId)) return messageList;
+    async processOutputResult({ messageList, result, agent }) {
+      const input = messageList.get.input.db().find(message => belongs(message, turn) &&
+        (!turn.messageId || message.id === turn.messageId));
+      if (!input) return messageList;
       try {
         const storage = await memory.storage.getStore('memory');
-        const saved = (await storage?.listMessagesById({ messageIds: [turn.messageId] }))?.messages[0];
+        const saved = (await storage?.listMessagesById({ messageIds: [input.id] }))?.messages[0];
         if (!saved || !belongs(saved, turn)) return messageList;
         const first = messageList.get.remembered.db().find(message => belongs(message, turn)) ?? saved;
-        await record(turn, saved, titleFor(first.content.parts));
+        const receipt = { conversationId: turn.threadId, title: titleFor(first.content.parts),
+          messageAt: saved.createdAt.toISOString() };
+        // Snapshot this run before starting asynchronous work. Loading the thread
+        // later could include a newer turn while reporting this turn's messageAt.
+        const transcript = JSON.stringify(messageList.get.all.db()
+          .filter(message => message.threadId === turn.threadId && message.resourceId === turn.identity.userId &&
+            (message.role === 'user' || message.role === 'assistant'))
+          .map(message => ({ role: message.role, text: message.content.parts
+            .filter(part => part.type === 'text').map(part => part.text).join('') }))
+          .filter(message => message.text.trim()));
+        await recordConversation(turn.identity, receipt);
+        if (result.finishReason === 'stop' && agent) {
+          // No request abort signal: a disconnected reader must not cancel saved
+          // conversation work. Pod draining still waits for generation and reporting.
+          podLifecycle.waitUntil((async () => {
+            try {
+              const summary = await generateConversationSummary(transcript, agent.getMastraInstance());
+              await recordConversation(turn.identity, { ...receipt, summary });
+            } catch (error) {
+              reportFailure('chat.conversation.summary_failed', error);
+            }
+          })());
+        }
       } catch (error) {
         // The chat transcript has already been saved; list registration can be retried independently.
-        logger.warn('chat.conversation.record_failed', { outcome: 'error',
-          ...(error instanceof ServerRequestError ? { code: error.code, statusCode: error.status } : {}) });
+        reportFailure('chat.conversation.record_failed', error);
       }
       return messageList;
     },
