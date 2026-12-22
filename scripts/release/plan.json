@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261222-conversation-summary",
-  "baseRevision": "51324222b7ccdae645266d078df23dfbdb41713f",
+  "id": "20261222-chat-history-details",
+  "baseRevision": "99417e5e882b9fd8485d2b455d51bb092b82b745",
   "services": [
     "agent"
   ],
@@ -13,9 +13,11 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/huox-conversation-record.ts",
-      "src/mastra/huox-conversation-summary.ts",
-      "src/server/chat-conversation-client.ts"
+      "src/mastra/agents/huox.ts",
+      "src/mastra/agents/huox-timing.ts",
+      "src/mastra/routes/huox-presentation.ts",
+      "src/server/chat-message-asset-client.ts",
+      "src/application/chat-history-assets.ts"
     ],
     "changes": []
   },

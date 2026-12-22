@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { compactHuoxStream } from './huox-stream.ts';
 import { createHuoxDelivery } from './huox-delivery.ts';
+import { createHuoxTiming } from './huox-timing.ts';
 import { LifecycleAgent } from '../lifecycle-agent.js';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
 import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
@@ -46,18 +47,21 @@ export const huoxAgent = new LifecycleAgent({
   agents: creativeAgents,
   defaultOptions: () => {
     const delivery = createHuoxDelivery();
+    const timing = createHuoxTiming();
     return {
       maxSteps: 20,
       experimentalTransform: compactHuoxStream,
-      inputProcessors: [...huoxInputProcessors, delivery.inputProcessor],
-      outputProcessors: [delivery.processor, telemetryProcessor],
+      inputProcessors: [timing.processor, ...huoxInputProcessors, delivery.inputProcessor],
+      outputProcessors: [delivery.processor, timing.processor, telemetryProcessor],
       delegation: {
         hookErrorStrategy: 'throw',
         // Keep each specialist's follow-ups in its own thread under the authenticated
         // resource. The native tool's model-supplied memory IDs never select the owner.
-        onDelegationStart: ({ resourceId, threadId, primitiveId, requestContext, prompt }) => {
+        onDelegationStart: async (context) => {
+          const { resourceId, threadId, primitiveId, requestContext, prompt } = context;
           const handoff = delivery.handoff(prompt, primitiveId);
           if (handoff.proceed === false) return handoff;
+          await timing.start(context);
           const turn = chatMaterialTurn.getStore();
           if (turn) {
             const labels = [...turn.documents, ...turn.images].map(material => material.label);
@@ -82,7 +86,8 @@ export const huoxAgent = new LifecycleAgent({
           return { ...handoff, modifiedMaxSteps: creativeAgentMaxSteps, modifiedInstructions: '',
             threadMetadata: { huahuoDelegation: true } };
         },
-        onDelegationComplete: (context) => {
+        onDelegationComplete: async (context) => {
+          await timing.complete(context);
           delivery.record(context);
           const { result, success } = context;
           if (!success) return { resultText: '专业任务执行失败，请告知用户本轮未完成。' };
