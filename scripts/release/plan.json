@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261222-server-rag-evidence",
-  "baseRevision": "abce416ed93d8ff61472bcdb98f1426150d52bf2",
+  "id": "20261222-current-asset-rag-evidence",
+  "baseRevision": "dc203892fa10fed3dfa69c53380e012edc9fd73c",
   "services": [
     "agent"
   ],
@@ -13,12 +13,7 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      ".env.example",
-      "src/mastra/config.ts",
-      "src/server/rag-client.ts",
-      "src/server/rag-evidence.ts",
-      "src/mastra/tools/huahuo-rag-query-tool.ts",
-      "src/mastra/agents/huox-stream.ts"
+      "src/server/rag-evidence.ts"
     ],
     "changes": []
   },
