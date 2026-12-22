@@ -35,13 +35,13 @@
   -> Server 校验权限并检索活跃索引
 ```
 
-知识库工具接收查询文本、检索模式和数量上限。Server 根据受信用户与会话决定授权范围。
+知识库工具接收查询文本、检索模式、数量上限和可选的资产与时间筛选。Server 根据受信用户与会话决定授权范围。
 
 ## 服务交互
 
-### 独立入库工具
+### 知识库入库
 
-仓库中的入库、状态迁移和恢复检查通过命令行运行。详见 [RAG 检索与独立入库工具](rag-implementation-plan.md)。
+知识库入库与恢复检查由 huahuo-server 统一负责。详见 [RAG 检索](rag-implementation-plan.md)。
 
 ### Agent 请求
 
@@ -56,14 +56,8 @@
 src/mastra/
   Agent、Tool、Workflow 和 Memory 注册
 
-src/application/
-  独立 RAG 工具的切片、入库和索引版本切换
-
-src/adapters/
-  独立 RAG 工具的 Embedding 和 PostgreSQL 持久化
-
 src/server/
-  Server HTTP 客户端和检索契约
+  Server HTTP 客户端、检索契约和模型证据整理
 
 src/extensions/huahuo/
   花火配置、默认组合、事件名称和服务地址适配

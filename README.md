@@ -213,55 +213,10 @@ the private Server RAG endpoint. Server selects the active index and authorized
 sources. Agent validates the request and response and forwards the verified
 identity and cancellation signal. [Server integration](src/server/README.md)
 
-## Standalone RAG indexing tools
-
-The indexing core provides Markdown normalization and chunking, an
-OpenAI-compatible Embedding client, idempotent document-version state, and a
-PostgreSQL canonical chunk-content store. The mock flows use an in-memory
-implementation of `RagChunkRepositoryPort` to exercise index writes.
-
-Run the local checks and deterministic mock flow with:
-
-```bash
-pnpm run typecheck
-pnpm run build
-pnpm run rag:test
-pnpm run rag:ingest:mock
-```
-
-The mock flow does not need credentials; its hash-derived vectors are test
-fixtures only. PostgreSQL state tables can be applied to the explicitly
-authorized state database with:
-
-```bash
-RAG_STATE_MIGRATION_ALLOW=true pnpm run rag:state:migrate
-```
-
-The original uploaded file remains owned by `huahuo-server` or object storage;
-PostgreSQL stores normalized chunk text and citation metadata.
-
-## Deterministic acceptance
-
-Run the acceptance flow without credentials or external services:
-
-```bash
-pnpm run rag:acceptance:dense:mock
-```
-
-Reports are written to `artifacts/rag-acceptance/`, which is ignored by Git.
-The acceptance verifies application orchestration, stable IDs, idempotency,
-version switching, and failure recovery using in-memory adapters.
-
-For an independent-process PostgreSQL state check, set
-`RAG_STATE_PROCESS_CHECK_ALLOW=true` and run:
-
-```bash
-pnpm run rag:state:process-check -- --scenario=all
-```
-
-This verifies state visibility after a child-process restart, database-backed
-idempotency and lease fencing, and transactional version switching. It does
-not write to an external vector index.
+The Server owns asset and document indexing. Agent forwards approved asset and date
+filters, gives the model original passages and related evidence, and stores
+source references in conversation history. Use the native runtime and RAG contract
+tests to verify this boundary.
 
 ## Development
 
@@ -287,7 +242,7 @@ requires 2.x. Recheck this override when updating the CLI and deployer.
 
 Update these packages together and commit `pnpm-lock.yaml` with the version
 changes. Validate upgrades with `pnpm run typecheck`, `pnpm test`,
-`pnpm build --studio`, `pnpm test:studio:built`, and `pnpm run rag:acceptance:dense:mock`.
+`pnpm build --studio`, and `pnpm test:studio:built`.
 Stop the development server before building, because both commands use `.mastra/output`.
 
 ```bash

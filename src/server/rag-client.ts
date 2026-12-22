@@ -3,11 +3,20 @@ import type { TrustedHuahuoIdentity } from '../auth/trusted-identity.js';
 import { ServerHttpClient, type ServerHttpClientOptions } from './http-client.js';
 
 const ragQueryModeSchema = z.enum(['keyword', 'dense', 'hybrid']);
+const assetKindSchema = z.enum(['image','file','audio','link','creative']);
+const ragFiltersSchema = z.object({
+  assetKinds: z.array(assetKindSchema).min(1).max(5).optional(),
+  from: z.iso.datetime({offset:true}).optional(),
+  to: z.iso.datetime({offset:true}).optional(),
+  timeField: z.enum(['created_at','updated_at']).optional(),
+}).strict();
 
 export const ragQueryInputSchema = z.object({
   query: z.string().trim().min(1).max(2_000),
   mode: ragQueryModeSchema.default('hybrid'),
   topK: z.number().int().min(1).max(50).default(10),
+  documentKey: z.string().uuid().optional(),
+  filters: ragFiltersSchema.optional(),
 }).strict();
 
 // The Server owns result metadata; validate the retrieval contract without

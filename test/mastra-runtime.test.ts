@@ -895,7 +895,7 @@ describe('Mastra runtime compatibility', () => {
     const hits = [
       { documentKey: first, title: '售后政策', content: '退货时限为七天。' },
       { documentKey: second, title: '门店指南', content: '请出示凭证 QZ417。' },
-    ].map(row => ({ ...row, sourceType: 'content_asset', partRevisionId: revision, sourceStart: 0, sourceEnd: row.content.length }));
+    ].map(row => ({ ...row, sourceType: 'content_asset', sourceRevision:revision, partRevisionId: revision, sourceStart: 0, sourceEnd: row.content.length }));
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url.startsWith(modelOrigin + '/') && new URL(request.url).pathname.endsWith('/chat/completions')) {
@@ -1438,7 +1438,14 @@ describe('Mastra runtime compatibility', () => {
 
     const modelRequests: Array<{ headers: Headers; body: ChatRequest }> = [];
     const ragRequests: Array<{ headers: Headers; body: unknown; signal: AbortSignal }> = [];
-    const evidence = { mode: 'hybrid', query: 'Mastra upgrade', results: [{ id: 'upgrade-doc', text: 'Mastra upgrade evidence from the local fixture.' }] };
+    const passage = 'Mastra upgrade evidence from the local fixture.';
+    const documentKey = 'c0000000-0000-4000-8000-000000000009';
+    const partRevisionId = 'd0000000-0000-4000-8000-000000000009';
+    const evidence = { mode: 'hybrid', query: 'Mastra upgrade', results: [{
+      documentKey, sourceType:'content_asset', sourceRevision:partRevisionId, partRevisionId,
+      title:'Upgrade document', sourceStart:0, sourceEnd:passage.length, content:passage,
+      displayMarkdown:passage, evidence:{child:passage}, context:null, images:[],
+    }] };
     const answer = 'The local knowledge evidence confirms the upgrade.';
 
     // Every outbound request is intercepted; unknown destinations fail without using the network.
@@ -1499,7 +1506,9 @@ describe('Mastra runtime compatibility', () => {
       expect(modelRequests[0].headers.get('authorization')).toBe('Bearer local-model-key');
       expect(modelRequests[0].body.model).toBe('local-runtime-model');
       expect(modelRequests[0].body.tools?.some(tool => tool.function.name === 'huahuoRagQueryTool')).toBe(true);
-      expect(JSON.stringify(modelRequests[1].body.messages)).toContain('upgrade-doc');
+      const liveMessages=JSON.stringify(modelRequests[1].body.messages);
+      expect(liveMessages).toContain(documentKey);
+      expect(liveMessages.split(passage)).toHaveLength(2);
       expect(ragRequests).toHaveLength(1);
       expect(ragRequests[0].headers.get('authorization')).toBeNull();
       expect(ragRequests[0].headers.get('x-huahuo-service-key')).toBeNull();
