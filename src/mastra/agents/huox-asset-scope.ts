@@ -30,7 +30,7 @@ export const huoxAssetScope = {
     const selected = selectedSpecialist(text);
     const history = messageList.get.remembered.db();
     const previousTurn = recentDelegationTurn(history);
-    const previous = [...previousTurn.calls.keys()];
+    const previous = previousTurn.writer ? [previousTurn.writer] : [...previousTurn.calls.keys()];
     const continuing = isShortContinuation(selected ? text.slice(text.indexOf('\n') + 1) : text);
     const target = selected ?? (continuing && previous.length === 1 ? previous[0] : undefined);
     const ambiguous = !selected && continuing && previous.length > 1;

@@ -30,7 +30,7 @@ type ChatRequest = {
   thinking?: unknown;
 };
 
-function chatResponse(request: ChatRequest, message: ChatMessage, finishReason: string): Response {
+function chatResponse(request: ChatRequest, message: ChatMessage, finishReason: string, splitText = false): Response {
   const common = { id: 'local-completion', created: 1, model: request.model };
   if (!request.stream) {
     return Response.json({
@@ -45,8 +45,13 @@ function chatResponse(request: ChatRequest, message: ChatMessage, finishReason: 
     ...message,
     ...(message.tool_calls ? { tool_calls: message.tool_calls.map((call, index) => ({ ...call, index })) } : {}),
   };
+  const deltas = splitText && typeof message.content === 'string'
+    ? Array.from(message.content, content => ({ role: 'assistant', content }))
+    : [delta];
   const chunks = [
-    { ...common, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }] },
+    ...deltas.map(delta => ({
+      ...common, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }],
+    })),
     {
       ...common,
       object: 'chat.completion.chunk',
@@ -255,6 +260,9 @@ describe('Mastra runtime compatibility', () => {
         }
         if (scenario.status === 'failed') expect(part.toolInvocation.state).toBe('output-error');
         else expect(part.toolInvocation.result.deliveryStatus).toBe(scenario.status);
+        if (scenario.status !== 'completed') {
+          expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain('本轮成稿标记：');
+        }
         expect(assistant.content.metadata.huahuoFinishReason).toBe(scenario.parent.reason);
         if (scenario.step) {
           expect(part.toolInvocation.result.subAgentToolResults.map((step: { toolName: string }) => step.toolName))
@@ -266,6 +274,181 @@ describe('Mastra runtime compatibility', () => {
       }
     } finally {
       await runtime.shutdown();
+    }
+  });
+
+  it('delivers completed drafts in the requested order, passes dependencies, and preserves the native transcript', async () => {
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+    const storage = await chatFixtureStorage('draft-delivery');
+    const runtime = new Mastra({
+      agents: { huoxAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
+      storage, logger: false, server: { auth, middleware: [identity, huoxPresentationMiddleware] },
+    });
+    const owner = randomUUID(), thread = randomUUID();
+    const headers = {
+      'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
+    };
+    const ip = '## 人设原稿\n\n靠一杯咖啡与邻居相识。\n\n候选 A｜雨天故事';
+    const marketing = '## 口播原稿\n\n| 镜头 | 口播 |\n| --- | --- |\n| 1 | 留住这个早晨 ☕ |\n\n“来坐坐。”';
+    const privateDraft = 'PRIVATE_INQUIRY_DRAFT';
+    const plan = (refs: string[]) => ({ role: 'assistant', tool_calls: refs.map(name => ({
+      id: randomUUID(), type: 'function' as const, function: { name, arguments: JSON.stringify({ prompt: '完成本轮任务' }) },
+    })) });
+    const requests: ChatRequest[] = [];
+    let privateChildCalls = 0;
+    let ordinaryChildCalls = 0;
+    let previousMarker = '';
+    const reference = /\[\[draft:[a-f0-9]{16}\]\]/u;
+    const say = (body: ChatRequest, content: string) => chatResponse(body, { role: 'assistant', content }, 'stop', true);
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
+      const body = await request.json() as ChatRequest;
+      requests.push(body);
+      const system = body.messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
+      const current = body.messages.map(message => message.role).lastIndexOf('user');
+      const userText = String(body.messages[current]?.content);
+      if (system.includes('你是花火的IP 人设')) {
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return say(body, ip);
+      }
+      if (system.includes('你是花火的获客引流')) {
+        ordinaryChildCalls++;
+        if (userText.includes('依据前序成稿')) expect(userText).toContain(ip);
+        expect(userText).not.toContain(privateDraft);
+        return say(body, marketing);
+      }
+      if (system.includes('你是花火的个人课题探索')) {
+        privateChildCalls++;
+        return say(body, privateDraft);
+      }
+      const results = body.messages.slice(current + 1).filter(message => message.role === 'tool')
+        .map(message => String(message.content));
+      const markerFor = (text: string) => {
+        const result = results.find(value => value.includes(text));
+        const marker = result?.match(reference)?.[0];
+        expect(marker, 'completed draft reference').toBeDefined();
+        return marker!;
+      };
+      if (userText === '两份原样交付并附一句综合') {
+        if (!results.length) return chatResponse(body, plan(['agent-personal-ip', 'agent-marketing']), 'tool_calls');
+        previousMarker = markerFor(ip);
+        return say(body, previousMarker + '\n\n' + markerFor(marketing) + '\n\n综合：适合先拍第一个镜头。');
+      }
+      if (userText === '先定人设再完成口播，只交脚本') {
+        if (!results.length) return chatResponse(body, plan(['agent-personal-ip']), 'tool_calls');
+        if (results.length === 1) return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: randomUUID(), type: 'function', function: { name: 'agent-marketing',
+            arguments: JSON.stringify({ prompt: '依据前序成稿 ' + markerFor(ip) + ' 完成口播。' }) },
+        }] }, 'tool_calls');
+        return say(body, markerFor(marketing));
+      }
+      if (userText === '询问个人课题并尝试跨任务引用') {
+        if (!results.length) return chatResponse(body, plan(['agent-personal-inquiry']), 'tool_calls');
+        if (results.length === 1) return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: randomUUID(), type: 'function', function: { name: 'agent-marketing',
+            arguments: JSON.stringify({ prompt: '依据前序成稿 ' + markerFor(privateDraft) + ' 完成口播。' }) },
+        }] }, 'tool_calls');
+        return say(body, '该成果仅限个人课题。');
+      }
+      if (userText === '比一比两份稿件') {
+        const earlier = body.messages.slice(0, current);
+        expect(earlier.some(message => message.role === 'assistant' && String(message.content).includes(marketing))).toBe(true);
+        expect(earlier.some(message => message.role === 'assistant' && String(message.content).includes('综合：适合先拍第一个镜头'))).toBe(true);
+        const earlierToolText = earlier.filter(message => message.role === 'tool').map(message => String(message.content)).join('\n');
+        expect(earlierToolText).not.toContain(ip);
+        expect(earlierToolText).not.toContain(marketing);
+        expect(earlierToolText).toContain('工具结果已在本轮后续助手回复中原样呈现');
+        expect(JSON.stringify(body.messages)).not.toContain(previousMarker);
+        return say(body, '我的判断是第二份。');
+      }
+      if (userText === '继续') {
+        if (!results.length) {
+          expect(body.tool_choice).toEqual({ type: 'function', function: { name: 'agent-marketing' } });
+          expect(body.messages.slice(0, current).filter(message => message.role === 'tool')
+            .some(message => String(message.content).includes(ip))).toBe(true);
+          return chatResponse(body, plan(['agent-marketing']), 'tool_calls');
+        }
+        return say(body, markerFor(marketing));
+      }
+      if (userText === '测试旧成稿标记') {
+        if (!results.length) return chatResponse(body, plan(['agent-marketing']), 'tool_calls');
+        return say(body, previousMarker);
+      }
+      if (userText === '交接旧成稿标记') {
+        if (!results.length) return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: randomUUID(), type: 'function', function: { name: 'agent-marketing',
+            arguments: JSON.stringify({ prompt: '依据前序成稿 ' + previousMarker }) },
+        }] }, 'tool_calls');
+        return say(body, '请明确历史原稿。');
+      }
+      throw new Error('Unexpected fixture model call: ' + userText);
+    }));
+    const frames = (wire: string) => wire.split('\n').filter(line => line.startsWith('data: {'))
+      .map(line => JSON.parse(line.slice(6)) as ChunkType);
+    const visible = (wire: string) => frames(wire).filter(frame => frame.type === 'text-delta')
+      .map(frame => frame.payload.text).join('');
+    try {
+      const api = await createHonoServer(runtime);
+      const send = async (thread: string, content: string) => {
+        const runId = randomUUID();
+        const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+          body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user', content }],
+            modelSettings: { maxRetries: 0 } }) });
+        const wire = await response.text();
+        expect(response.status, wire).toBe(200);
+        expect(frames(wire).filter(frame => frame.type === 'finish').at(-1)?.payload.stepResult.reason).toBe('stop');
+        return { runId, wire };
+      };
+      const parallel = await send(thread, '两份原样交付并附一句综合');
+      const expected = ip + '\n\n' + marketing + '\n\n综合：适合先拍第一个镜头。';
+      expect(requests).toHaveLength(4);
+      expect(visible(parallel.wire)).toBe(expected);
+      const replay = await api.request('/api/agents/huox/observe', { method: 'POST', headers,
+        body: JSON.stringify({ runId: parallel.runId }), signal: AbortSignal.timeout(3000) });
+      expect(visible(await replay.text())).toBe(expected);
+      const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      const saved = await history.json();
+      const assistant = saved.messages.find((message: { role: string }) => message.role === 'assistant');
+      expect(assistant.content.parts.filter((part: { type: string }) => part.type === 'text')
+        .map((part: { text: string }) => part.text).join('')).toBe(expected);
+      expect(JSON.stringify(saved)).not.toContain(previousMarker);
+      expect(visible((await send(thread, '比一比两份稿件')).wire)).toBe('我的判断是第二份。');
+      const sequentialThread = randomUUID();
+      const sequential = await send(sequentialThread, '先定人设再完成口播，只交脚本');
+      expect(visible(sequential.wire)).toBe(marketing);
+      expect(visible((await send(sequentialThread, '继续')).wire)).toBe(marketing);
+      const beforePrivate = ordinaryChildCalls;
+      const privateTask = await send(randomUUID(), '询问个人课题并尝试跨任务引用');
+      expect(privateChildCalls).toBe(1);
+      expect(ordinaryChildCalls).toBe(beforePrivate);
+      expect(visible(privateTask.wire)).toBe('该成果仅限个人课题。');
+      expect(visible((await send(randomUUID(), '测试旧成稿标记')).wire)).toBe('（未找到本轮成稿。）');
+      const beforeStale = ordinaryChildCalls;
+      expect(visible((await send(randomUUID(), '交接旧成稿标记')).wire)).toBe('请明确历史原稿。');
+      expect(ordinaryChildCalls).toBe(beforeStale);
+
+      const requestContext = new RequestContext();
+      applyTrustedIdentity(requestContext, readTrustedIdentity(headers));
+      const generated = await huoxAgent.generate('先定人设再完成口播，只交脚本', {
+        requestContext, memory: { thread: randomUUID(), resource: owner }, modelSettings: { maxRetries: 0 },
+      });
+      expect(generated.text).toBe(marketing);
+    } finally {
+      await runtime.shutdown();
+      if ('close' in storage) await storage.close();
     }
   });
 
