@@ -3,7 +3,7 @@ import { LifecycleAgent } from '../lifecycle-agent.js';
 import { registerApiRoute } from '@mastra/core/server';
 import { z } from 'zod';
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
-import { signedImage } from './image-input.js';
+import { signedImage } from '../../contracts/model-content.js';
 
 const body = signedImage.extend({
   prompt: z.string().trim().min(1),
