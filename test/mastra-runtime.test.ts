@@ -95,7 +95,8 @@ describe('Mastra runtime compatibility', () => {
       'content-type': 'application/json', 'x-huahuo-user-id': owner,
       'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
     };
-    const notifications: Array<{ conversationId: string; title: string; messageAt: string }> = [];
+    const notifications: Array<{ conversationId: string; title: string; messageAt: string; summary?: string }> = [];
+    const summaryRequests: ChatRequest[] = [];
     const persistedAtNotification: Array<{ messageId?: string; role?: string; owner?: string; thread?: string; messageAt?: string; caller?: string | null }> = [];
     const sent: Array<{ id: string; text: string }> = [];
     let modelCalls = 0;
@@ -117,6 +118,12 @@ describe('Mastra runtime compatibility', () => {
       }
       expect(request.url).toBe('http://127.0.0.1:44116/v1/chat/completions');
       const body = await request.json() as ChatRequest;
+      if (body.messages.some(message => message.role === 'system' &&
+        String(message.content).includes('Generate a user-visible conversation summary'))) {
+        summaryRequests.push(body);
+        expect(body.tools ?? []).toHaveLength(0);
+        return chatResponse(body, { role: 'assistant', content: '累计对话摘要' + summaryRequests.length }, 'stop');
+      }
       return chatResponse(body, { role: 'assistant', content: '回复' + ++modelCalls }, 'stop');
     }));
     try {
@@ -133,21 +140,27 @@ describe('Mastra runtime compatibility', () => {
         expect(wire).toContain('回复' + sent.length);
       };
       await send('所选能力：一般交流\n第一轮测试', true);
-      expect(notifications).toHaveLength(2);
+      await vi.waitFor(() => expect(notifications).toHaveLength(3));
       expect(notifications[0]).toEqual(notifications[1]);
       expect(notifications[0].title).toBe('第一轮测试');
+      expect(notifications[2]).toEqual({ ...notifications[0], summary: '累计对话摘要1' });
+      expect(JSON.stringify(summaryRequests[0])).toContain('回复1');
       expect((await nativeStorage!.getThreadById({ threadId: thread }))?.title).toBe('第一轮测试');
       await nativeStorage!.updateThread({ id: thread, title: '手动命名' });
       await new Promise(resolve => setTimeout(resolve, 10));
       await send('第二轮测试', false);
       expect((await nativeStorage!.getThreadById({ threadId: thread }))?.title).toBe('手动命名');
       expect(modelCalls).toBe(2);
-      expect(notifications).toHaveLength(3);
-      expect(notifications[2].title).toBe('第一轮测试');
-      expect(Date.parse(notifications[2].messageAt)).toBeGreaterThan(Date.parse(notifications[0].messageAt));
-      expect(notifications.map(item => item.conversationId)).toEqual([thread, thread, thread]);
+      await vi.waitFor(() => expect(notifications).toHaveLength(5));
+      expect(notifications[3].title).toBe('第一轮测试');
+      expect(Date.parse(notifications[3].messageAt)).toBeGreaterThan(Date.parse(notifications[0].messageAt));
+      expect(notifications[4]).toEqual({ ...notifications[3], summary: '累计对话摘要2' });
+      for (const text of ['第一轮测试', '第二轮测试', '回复1', '回复2']) {
+        expect(JSON.stringify(summaryRequests[1])).toContain(text);
+      }
+      expect(notifications.every(item => item.conversationId === thread)).toBe(true);
       expect(persistedAtNotification).toEqual(notifications.map((item, index) => ({
-        messageId: sent[index === 2 ? 1 : 0].id, role: 'user', owner, thread,
+        messageId: sent[index >= 3 ? 1 : 0].id, role: 'user', owner, thread,
         messageAt: item.messageAt, caller: owner,
       })));
       const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
@@ -159,7 +172,16 @@ describe('Mastra runtime compatibility', () => {
       const legacy = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
         body: JSON.stringify({ memory: { thread: randomUUID() }, messages: [{ role: 'user', content: 'Server 旧入口' }] }) });
       expect(legacy.status, await legacy.text()).toBe(200);
-      expect(notifications).toHaveLength(3);
+      expect(notifications).toHaveLength(5);
+      const workerThread = randomUUID();
+      const worker = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ memory: { thread: workerThread, resource: owner },
+          messages: [{ role: 'user', content: 'Server Worker 对话' }] }) });
+      expect(worker.status, await worker.text()).toBe(200);
+      await vi.waitFor(() => expect(notifications).toHaveLength(7));
+      expect(notifications[6]).toEqual({ ...notifications[5], conversationId: workerThread, summary: '累计对话摘要3' });
+      expect(JSON.stringify(summaryRequests[2])).toContain('Server Worker 对话');
+      expect(JSON.stringify(summaryRequests[2])).not.toContain('第一轮测试');
     } finally {
       if ('close' in storage) await storage.close();
     }
@@ -1034,6 +1056,10 @@ describe('Mastra runtime compatibility', () => {
       const request = new Request(raw, init);
       if (request.url === modelBaseUrl + '/chat/completions') {
         const body = await request.json() as ChatRequest;
+        if (body.messages.some(message => message.role === 'system' &&
+          String(message.content).includes('Generate a user-visible conversation summary'))) {
+          return chatResponse(body, { role: 'assistant', content: '读取了文件中的 Zirconium 记录。' }, 'stop');
+        }
         modelRequests.push(body);
         if (body.messages.some(message => message.role === 'tool')) {
           expect(JSON.stringify(body)).toContain(text);

@@ -24,7 +24,7 @@ do not select blue/green slots or maintain replica IP lists. Server's template
 client uses its `HUAHUO_AGENT_BASE_URL` setting for the private Agent origin.
 The authenticated `POST /internal/v1/ai-template-runs` route accepts a published
 prompt and source text and returns text as JSON or incremental NDJSON.
-Agent's Server client has no automatic retry. The current single-port Agent
+Agent's shared HTTP transport has no automatic retry. The current single-port Agent
 release allows a short interruption; IP/name support does not imply zero-loss
 rolling updates or resumption of an interrupted model stream.
 
@@ -66,6 +66,38 @@ ranges from the same document revision.
 explicitly permits anonymous authentication there and retains idempotency keys.
 Login/SMS use the default 20-second budget and propagate request cancellation.
 No generic system-operation client or unused business modules are provided.
+
+## Conversation list summaries
+
+App reads `GET /api/v1/chat/conversations` from Server. HuoX reports its saved
+parent thread through `POST /internal/v1/chat/conversations/record`, using the
+trusted user/session identity. `chat-conversation-client.ts` validates the plain
+business payload and retries the identical request once on network/timeout,
+retryable Server errors or 5xx (3 seconds per attempt).
+
+The native App stream and the existing Server Worker envelope are supported.
+After native message persistence, Agent first sends `conversationId`, `title`
+and the saved user message's `messageAt`. On a completed answer it snapshots the
+cumulative visible user/assistant text of that user's parent thread, then
+generates a 1–2 sentence list preview in the background using the configured
+Agent model. Tools, reasoning, child threads and resource working memory are
+excluded. This uses a single memory-free, tool-free `Agent.generate()` call:
+native observational summaries target dense memory observations rather than a
+plain-text list preview. The model has a 30-second deadline and no retries.
+
+The summary must be nonempty, contain no NUL and fit 500 Unicode code points.
+Agent adds `summary` to the original receipt, preserving its `messageAt` even
+when another turn finishes first. Server owns ordering, duplicate protection,
+manual titles and deleted-conversation rejection. Agent never writes the
+summary into Mastra message history or updates Server tables directly.
+
+Summary generation/reporting failures are logged as
+`chat.conversation.summary_failed`; the already saved chat and initial list
+entry remain available. The next successful turn summarizes the cumulative
+conversation again. Background work survives an HTTP reader disconnect and is
+included in Pod draining, but has no durable queue or crash-recovery replay.
+Failed/incomplete answers still register saved user messages without generating
+a new summary. Unmatched Studio requests keep their existing behavior.
 
 ## Studio
 
