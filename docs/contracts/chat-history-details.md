@@ -1,8 +1,8 @@
 # 聊天历史补充字段：06、07、08
 
-本文对应 Agent 分支 `codex/chat-history-details`。Agent 已实现下述读取和计时协议；Server 的资产关联写入、批量查询及 App 展示仍需配合实现。不是现有 Server 接口已经支持这些字段的声明。
+Agent 已实现下述读取和计时协议，Server 的测试分支已实现资产关联写入及批量查询。App 按本文读取历史并提交沉淀请求。
 
-历史入口保持 `GET /agent/api/memory/threads/{threadId}/messages?agentId=huox`，原生鉴权、排序、分页参数和消息 ID 不变。只对 HuoX 生效。无新增运行配置、模型调用或 Agent 数据库迁移；计时存入现有消息 metadata。
+历史入口保持 `GET /agent/api/memory/threads/{threadId}/messages?agentId=huox`，原生鉴权、排序、分页参数和消息 ID 不变。沉淀及回显仅用于 HuoX 主会话，独立 Agent 通过自身的 agentId 读取历史。计时存入现有消息 metadata。
 
 ## App：读取历史
 
@@ -107,12 +107,12 @@ Agent 将调用 **`POST /internal/v1/chat/message-assets/query`**，沿用现有
 - threadId 和 messageId 为长度 1–255 的非空不透明字符串，兼容 Mastra 旧的非 UUID ID；资产 ID 为 UUID。每批 1–100 个消息 ID。
 - response 的 threadId 必须相同，items 必须恰好覆盖请求中的每个消息，不能重复、遗漏或夹带其他消息。状态对象必须符合上表；不要返回整个资产内容。
 - 按 `(userId, threadId, messageId)` 查询；只返回当前用户的关联。Agent 只会在原生历史接口授权成功后调用，403/404 等失败响应不会触发该查询。
-- 关联必须结合资产当前删除状态读取；不得把已删除资产当作未沉淀。旧数据关联无法判定时返回 `unknown`。
+- 关联结合资产当前删除状态读取。旧版创建请求未写入来源关联的记录无法按消息查到，返回 `not_saved`；查询故障由 Agent 返回 `unknown`。
 - 这是读取操作，不创建关联、不触发修复或模型任务。故障沿用 Server 标准错误 envelope，Agent 降级为 unknown。
 
 ## Server 与 App：补齐资产创建关联和业务去重
 
-建议在既有 **`POST /api/v1/content-assets`** 增加可选结构 `chatSource`，该写入扩展尚需 Server 实现。本功能针对 assistant 回复保存为创作资产：
+使用既有 **`POST /api/v1/content-assets`** 的可选结构 `chatSource` 保存 HuoX 主会话的 assistant 回复为创作资产。
 
 ```json
 {
@@ -124,23 +124,23 @@ Agent 将调用 **`POST /internal/v1/chat/message-assets/query`**，沿用现有
 }
 ```
 
-仍传既有 `x-idempotency-key`，成功响应沿用现有资产 DTO，App 读取 `contentAssetId` 后更新对应消息按钮。
+请求携带 `X-Idempotency-Key` 与非空的 `parts.raw`，成功响应沿用现有资产 DTO，App 读取 `data.contentAssetId` 后更新对应消息按钮。
 
 Server 实施要求：
 
-1. 校验 `chatSource` 只用于允许的聊天沉淀场景，来源是当前用户可访问的真实 assistant 消息。消息源属于 Agent，使用受信的 Agent 内网消息读取能力核验，不直连或修改 Mastra 表。具体校验调用应与 Server 实现一起联调。
-2. 在同一事务内创建资产和来源关联。建议单独关联表存 `(user_id, thread_id, message_id, content_asset_id)`，前三列唯一；不要给所有 ai_chat 资产笼统增加 sourceId 唯一约束，因为聊天来源还包含其他资产类型。
-3. 同一来源的重复请求或并发请求，即使用不同幂等键，也返回已有资产；失败事务不能留下“有标记、无资产”。已有内容如需修改走资产更新接口，不因重复点击创建第二份。
-4. 已关联资产删除后保留关联和 deleted 状态；恢复资产复用原 ID。若产品需要“重新另存”，设计显式操作，不能隐式破坏唯一性约束。
-5. 迁移前核对旧 sourceId 的真实含义和重复关联，仅在可证明对应关系时回填。不能以相似正文猜测消息归属，也不能把无法回填的旧资产当作从未沉淀。
+1. `chatSource` 仅用于 `sourceKind=ai_chat`、`assetKind=creative`，`parts.raw` 需非空。Server 通过受信的 Agent HuoX 原生历史接口和 `include` 查找对应 assistant 消息，核验当前用户及线程。
+2. Server 按用户和 `chat_msg:` 来源标识获取 PostgreSQL 事务锁，将来源标识写入现有 `content_assets.source_id`，复用普通创作资产创建、内容变更事件及后台纲要流程。
+3. 同一来源的重复请求或并发请求即使用不同幂等键也返回已有资产。标题及正文编辑沿用资产更新接口。
+4. 已关联资产删除后回显 `deleted`，恢复资产复用原 ID。
+5. 旧版创建请求省略 `chatSource` 时仍可正常创建，历史记录没有来源关联时也无法按回复去重。
 
-本仓库未修改 Server。Server 需要自己的契约、事务/并发测试、迁移评审和部署；App 在 Server 上线后再启用带 chatSource 的保存请求，避免旧 Server 严格 body 校验拒绝未知字段。
+App 在目标环境的 Server 和 Agent 契约就绪后启用带 `chatSource` 的保存请求。
 
 ## 联调与发布顺序
 
-1. Server 实现关联写入、唯一性约束、批量读取及必要迁移，并完成跨用户、跨线程、并发重复保存、删除/恢复和旧数据测试。
-2. Agent 发布本次代码。Server 可暂未接入，06 会明确 unknown；07/08 独立可用。无额外 Agent 表迁移或新配置。
+1. Server 发布已有的关联写入及批量查询能力，Agent 发布历史回显及 HuoX 主会话范围校验。
+2. Server 暂时不可用时，Agent 将沉淀状态返回为 `unknown`，计时字段仍独立可用。
 3. App 接入 assetSave、两类计时事件和 metadata；Server 写入扩展就绪后携带 chatSource。
 4. 端到端验证：保存→重开历史→已保存且同一资产；换幂等键/并发点击不新增资产；取消和失败不显示成功；同一智能体多次/并行调用不串记录；断线 observe 与重开历史的终态耗时一致；分页及用户隔离不变。
 
-Agent 自动测试使用隔离模型、Server 和存储替身。替身契约通过不代表 Server 的新接口、真实模型和目标数据库联调已经完成。
+本地双端 HTTP 联调使用实际 Mastra Agent、Fastify Server、隔离 PostgreSQL 和 Redis，模型由本地 HTTP 替身提供。已验证真实对话历史、早期回复沉淀、并发去重、独立 Agent 与跨账号拒绝、普通纲要 Worker 处理、删除和恢复。App 使用模拟 HTTP 客户端，目标环境发布及 Flutter 实机接入另行验收。

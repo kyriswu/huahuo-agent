@@ -156,9 +156,9 @@ and resource ownership checks remain active. The built-artifact smoke checks
 this path with `NODE_ENV=production`, matching the deployed test container.
 ## HuoX history details
 
-`POST /internal/v1/chat/message-assets/query` is the new Server coordination
+`POST /internal/v1/chat/message-assets/query` is the Server coordination
 contract used to enrich authorized HuoX message pages with asset-save state.
-It is read-only and degrades to `unknown` if Server has not implemented it.
+It is read-only and degrades to `unknown` when the Server lookup is unavailable.
 See [06/07/08 integration contract](../../docs/contracts/chat-history-details.md)
-for exact request/response schemas, required Server asset-create changes,
+for exact request/response schemas, Server asset-create contract,
 App timing events, and rollout order.
