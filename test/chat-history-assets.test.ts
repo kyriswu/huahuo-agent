@@ -10,6 +10,7 @@ import { queryMessageAssets } from '../src/server/chat-message-asset-client.js';
 import { readTrustedIdentity } from '../src/auth/trusted-identity.js';
 import { huahuoAuth, huahuoAuthMiddleware } from '../src/auth/mastra-auth.js';
 import { huoxPresentationMiddleware } from '../src/mastra/routes/huox-presentation.js';
+import { HuoxMemory } from '../src/mastra/memory/huox-memory.js';
 
 const cliRequire = createRequire(createRequire(import.meta.url).resolve('mastra'));
 const { createHonoServer } = await import(cliRequire.resolve('@mastra/deployer/server').replace(/\.cjs$/u, '.js')) as {
@@ -83,9 +84,11 @@ it('bounds an unavailable Server request and returns unknown instead of not_save
 it('enriches only authorized native history and reads changed Server state without caching', async () => {
   vi.stubEnv('HUAHUO_SERVER_BASE_URL', 'http://server.test');
   const storage = new InMemoryStore({ id: 'history-assets' });
-  const memory = new Memory({ storage });
+  const memory = new HuoxMemory({ storage });
   const agent = new Agent({ id: 'huox', name: 'fixture', instructions: 'fixture', model: 'openai/fixture', memory });
-  const runtime = new Mastra({ agents: { huoxAgent: agent }, storage, logger: false,
+  const specialist = new Agent({ id: 'marketing', name: 'specialist', instructions: 'fixture', model: 'openai/fixture',
+    memory: new Memory({ storage }) });
+  const runtime = new Mastra({ agents: { huoxAgent: agent, marketing: specialist }, storage, logger: false,
     server: { auth: huahuoAuth, middleware: [huahuoAuthMiddleware, huoxPresentationMiddleware] } });
   let saved = false;
   const asset = randomUUID(), threadId = randomUUID();
@@ -120,6 +123,24 @@ it('enriches only authorized native history and reads changed Server state witho
     expect([403, 404]).toContain(forbidden.status);
     expect(calls).toHaveLength(count);
     expect((await api.request(path)).status).toBe(401);
+    expect(calls).toHaveLength(count);
+
+    const independent = randomUUID();
+    const store = (await storage.getStore('memory'))!;
+    await store.saveThread({ thread: { id: independent, resourceId: identity.userId, title: 'specialist',
+      createdAt: new Date(), updatedAt: new Date(), metadata: { agentId: 'marketing', huahuoPurpose: 'chat' } } });
+    await store.saveMessages({ messages: [{ id: 'specialist-reply', role: 'assistant', threadId: independent,
+      resourceId: identity.userId, createdAt: new Date(), content: { format: 2, parts: [{ type: 'text', text: 'specialist text' }] } }] });
+    const independentPath = `/api/memory/threads/${independent}/messages`;
+    const direct = await api.request(independentPath + '?agentId=marketing', { headers });
+    expect(direct.status).toBe(200);
+    const directReply = (await direct.json()).messages[0];
+    expect(directReply).toMatchObject({ id: 'specialist-reply' });
+    expect(directReply).not.toHaveProperty('assetSave');
+    expect(calls).toHaveLength(count);
+    const include = encodeURIComponent(JSON.stringify([{ id: 'specialist-reply', threadId: independent }]));
+    const wrongAgent = await api.request(independentPath + '?agentId=huox&perPage=1&include=' + include, { headers });
+    expect(wrongAgent.status).toBe(404);
     expect(calls).toHaveLength(count);
   } finally { await runtime.shutdown(); }
 });

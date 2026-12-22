@@ -5,6 +5,11 @@ import { listHuoxPostgresThreads } from './huox-thread-page.ts';
 import { ConversationMemory, isHuoxDelegationThread } from './conversation-memory.ts';
 import { conversationRecorder, conversationTurn } from '../huox-conversation-record.ts';
 
+function isHuoxThread(id: string, metadata?: Record<string, unknown>): boolean {
+  return !isHuoxDelegationThread(id, metadata) && metadata?.huahuoPurpose !== 'positioning' &&
+    (metadata?.agentId == null || metadata.agentId === 'huox');
+}
+
 // Keep HuoX's resource working-memory API for existing callers. The router
 // itself only needs conversation history; style material is loaded by its owner.
 export class HuoxMemory extends ConversationMemory {
@@ -26,10 +31,7 @@ export class HuoxMemory extends ConversationMemory {
     }
     // The in-memory development/test adapter has no database query cost.
     const all = await super.listThreads({ ...args, page: 0, perPage: false });
-    const visible = all.threads.filter(thread =>
-      !isHuoxDelegationThread(thread.id, thread.metadata) &&
-      thread.metadata?.huahuoPurpose !== 'positioning' &&
-      (thread.metadata?.agentId == null || thread.metadata.agentId === 'huox'));
+    const visible = all.threads.filter(thread => isHuoxThread(thread.id, thread.metadata));
     const page = args.page ?? 0;
     const perPage = args.perPage ?? 100;
     if (perPage === false) return { threads: visible, total: visible.length, page, perPage, hasMore: false };
@@ -41,7 +43,8 @@ export class HuoxMemory extends ConversationMemory {
   override async getThreadById(args: Parameters<ConversationMemory['getThreadById']>[0]) {
     if (isHuoxDelegationThread(args.threadId)) return null;
     const thread = await super.getThreadById(args);
-    return thread && isHuoxDelegationThread(thread.id, thread.metadata) ? null : thread;
+    // The authorized history lookup also serves Server's assistant-source verification.
+    return thread && isHuoxThread(thread.id, thread.metadata) ? thread : null;
   }
 
   override async saveThread(args: Parameters<ConversationMemory['saveThread']>[0]) {
