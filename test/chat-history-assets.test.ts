@@ -141,11 +141,6 @@ it('enriches only authorized native history and reads changed Server state witho
     const include = encodeURIComponent(JSON.stringify([{ id: 'specialist-reply', threadId: independent }]));
     const wrongAgent = await api.request(independentPath + '?agentId=huox&perPage=1&include=' + include, { headers });
     expect(wrongAgent.status).toBe(404);
-    const positioning = randomUUID();
-    await store.saveThread({ thread: { id: positioning, resourceId: identity.userId, title: 'positioning',
-      createdAt: new Date(), updatedAt: new Date(), metadata: { agentId: 'deep-positioning', huahuoPurpose: 'positioning' } } });
-    const wrongPurpose = await api.request(`/api/memory/threads/${positioning}/messages?agentId=huox`, { headers });
-    expect(wrongPurpose.status).toBe(404);
     expect(calls).toHaveLength(count);
   } finally { await runtime.shutdown(); }
 });

@@ -42,15 +42,9 @@ export class HuoxMemory extends ConversationMemory {
 
   override async getThreadById(args: Parameters<ConversationMemory['getThreadById']>[0]) {
     if (isHuoxDelegationThread(args.threadId)) return null;
-    try {
-      const thread = await super.getThreadById(args);
-      // The authorized history lookup also serves Server's assistant-source
-      // verification. An independently owned agent thread is outside HuoX.
-      return thread && isHuoxThread(thread.id, thread.metadata) ? thread : null;
-    } catch (error) {
-      if (error instanceof Error && error.message === 'THREAD_PURPOSE_MISMATCH') return null;
-      throw error;
-    }
+    const thread = await super.getThreadById(args);
+    // The authorized history lookup also serves Server's assistant-source verification.
+    return thread && isHuoxThread(thread.id, thread.metadata) ? thread : null;
   }
 
   override async saveThread(args: Parameters<ConversationMemory['saveThread']>[0]) {
