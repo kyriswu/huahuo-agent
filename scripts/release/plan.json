@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261222-current-asset-rag-evidence",
-  "baseRevision": "dc203892fa10fed3dfa69c53380e012edc9fd73c",
+  "id": "20261222-conversation-summary",
+  "baseRevision": "51324222b7ccdae645266d078df23dfbdb41713f",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/server/rag-evidence.ts"
+      "src/mastra/huox-conversation-record.ts",
+      "src/mastra/huox-conversation-summary.ts",
+      "src/server/chat-conversation-client.ts"
     ],
     "changes": []
   },
