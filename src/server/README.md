@@ -59,7 +59,9 @@ Server's optional retryable hint; the hint does not trigger replay.
 `rag-client.ts` owns the fixed RAG endpoint, business schemas and 60-second query
 budget. It returns validated `data`, preserving retrieval metadata. The Agent
 tool resolves trusted identity at the Mastra boundary and passes it alongside
-business input and the abort signal.
+business input and the abort signal. `rag-evidence.ts` prepares a single
+representation of original evidence and merges adjacent overlapping source
+ranges from the same document revision.
 `StudioIdentityClient` shares the HTTP layer for existing login/SMS endpoints,
 explicitly permits anonymous authentication there and retains idempotency keys.
 Login/SMS use the default 20-second budget and propagate request cancellation.
