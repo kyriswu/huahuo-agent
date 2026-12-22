@@ -6,11 +6,9 @@ import { z } from 'zod';
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
 import { agentModel } from '../model-config.ts';
 
-const maxOutputChars = 10_000;
-const maxBodyBytes = 400_000;
 const body = z.object({
-  prompt: z.string().trim().min(1).max(12_000),
-  text: z.string().min(1).max(50_000).refine(value => value.trim().length > 0),
+  prompt: z.string().trim().min(1),
+  text: z.string().min(1).refine(value => value.trim().length > 0),
   stream: z.boolean(),
 }).strict();
 
@@ -29,7 +27,6 @@ async function* checkedText(chunks: AsyncIterable<string>, signal: AbortSignal) 
     signal.throwIfAborted();
     if (!chunk) continue;
     text += chunk;
-    if (text.length > maxOutputChars) throw new Error('AI_TEMPLATE_OUTPUT_TOO_LARGE');
     yield { type: 'delta' as const, text: chunk };
   }
   signal.throwIfAborted();
@@ -105,7 +102,6 @@ export function createAiTemplateRoute(testGenerator?: Generate) {
       try {
         if (!context.req.header('content-type')?.startsWith('application/json')) return error('AI_TEMPLATE_REQUEST_INVALID', 400);
         const raw = await context.req.text();
-        if (Buffer.byteLength(raw) > maxBodyBytes) return error('AI_TEMPLATE_REQUEST_INVALID', 400);
         input = body.parse(JSON.parse(raw));
       } catch {
         return error('AI_TEMPLATE_REQUEST_INVALID', 400);

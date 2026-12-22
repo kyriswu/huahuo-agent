@@ -5,7 +5,7 @@ import { ServerHttpClient } from './http-client.js';
 
 const uuid=z.string().uuid();
 const materialFields={
-  prompt:z.string().min(1).max(100_000),
+  prompt:z.string().min(1),
   attachments:z.array(attachmentPointerSchema).min(1).max(9),
   assetReference:z.object({contentAssetId:uuid,sourceMessageId:uuid.optional()}).strict().optional(),
 };

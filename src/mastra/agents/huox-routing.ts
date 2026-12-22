@@ -34,6 +34,7 @@ export function materialLabelsIn(prompt: string): string[] {
 /** Find the previous user turn and its actual delegation calls in native history. */
 export function recentDelegationTurn(history: readonly MastraDBMessage[]) {
   const calls = new Map<string, string[]>();
+  let writer: string | undefined;
   let userIndex = -1;
   for (let index = history.length - 1; index >= 0; index--) {
     const message = history[index]!;
@@ -42,6 +43,8 @@ export function recentDelegationTurn(history: readonly MastraDBMessage[]) {
       break;
     }
     if (message.role !== 'assistant') continue;
+    const deliveredBy = message.content.metadata?.huahuoDraftWriter;
+    if (writer === undefined && typeof deliveredBy === 'string') writer = deliveredBy;
     for (const part of message.content.parts) {
       if (part.type !== 'tool-invocation') continue;
       const call = part.toolInvocation;
@@ -52,7 +55,7 @@ export function recentDelegationTurn(history: readonly MastraDBMessage[]) {
       calls.set(call.toolName, prompts);
     }
   }
-  return { user: history[userIndex], userIndex, calls };
+  return { user: history[userIndex], userIndex, calls, writer: writer && calls.has(writer) ? writer : undefined };
 }
 
 /** Recover an actual handoff for repeated short continuations of the same material. */

@@ -47,7 +47,6 @@ export const deepPositioningAgent = new LifecycleAgent({
   outputProcessors: [telemetryProcessor],
   memory: new DeepPositioningMemory({
     options: {
-      lastMessages: mastraConfig.memoryLastMessages,
       generateTitle: mastraConfig.memoryGenerateTitle,
     },
   }),

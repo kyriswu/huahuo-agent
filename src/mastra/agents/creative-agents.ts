@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { AgentConfig } from '@mastra/core/agent';
 import { LifecycleAgent } from '../lifecycle-agent.js';
-import { SkillsProcessor } from '@mastra/core/processors';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
-import { ConversationMemory } from '../memory/conversation-memory.ts';
+import { ConversationMemory, isHuoxDelegationThread } from '../memory/conversation-memory.ts';
 
 import { refinementStyle } from './refinement-style.ts';
 import { firstTextProcessor } from '../../observability/first-text.ts';
@@ -13,7 +12,7 @@ import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
 import { agentModel } from '../model-config.ts';
 import { deepseekWebTools, urlFetch } from '../tools/mcp/index.ts';
 import { readLanguageStyle } from '../tools/read-language-style.ts';
-import { attachmentHandoff } from '../chat-attachment-turn.ts';
+import { attachmentHandoff, pastMaterialReads } from '../chat-attachment-turn.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
 
 // Individual skill packages supply the method. Inquiry uses its own private handoff protocol.
@@ -33,7 +32,6 @@ const commonInstructions = [
 ].join('\n\n');
 
 const chatMemory = {
-  lastMessages: mastraConfig.memoryLastMessages,
   generateTitle: mastraConfig.memoryGenerateTitle,
 };
 
@@ -60,13 +58,11 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
     defaultOptions: ({ requestContext }) => {
       const thread = requestContext.get(MASTRA_THREAD_ID_KEY);
       const resource = requestContext.get(MASTRA_RESOURCE_ID_KEY);
-      return {
-        maxSteps: creativeAgentMaxSteps,
-        ...(typeof thread === 'string' && typeof resource === 'string'
-          ? { memory: { thread, resource, options: chatMemory } } : {}),
-      };
+      if (typeof thread !== 'string' || typeof resource !== 'string') return { maxSteps: creativeAgentMaxSteps };
+      const options = isHuoxDelegationThread(thread) ? { ...chatMemory, generateTitle: false } : chatMemory;
+      return { maxSteps: creativeAgentMaxSteps, memory: { thread, resource, options } };
     },
-    inputProcessors: [telemetry, new SkillsProcessor({ injectCatalog: false }), attachmentHandoff,
+    inputProcessors: [telemetry, pastMaterialReads, attachmentHandoff,
       ...(id === 'creative-refinement' ? [refinementStyle] : []),
     ],
     outputProcessors: [telemetry],

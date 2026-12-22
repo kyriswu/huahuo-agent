@@ -48,7 +48,7 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
       { step: 'extract', text: '克己复礼为仁。仁者爱人。学而时习之。见贤思齐。知者不惑。己所不欲勿施于人。' },
       { step: 'select', candidates: [{source: '克己复礼为仁。', excerpt: '仁者爱人。'}] },
       { step: 'extract', text: '克己复礼为仁。' },
-      { step: 'extract', text: '# 奥卡姆剃刀\n\n优先考虑需要更少假设的解释。' },
+      { step: 'extract', text: '背景资料'.repeat(2000) + '优先考虑需要更少假设的解释。' },
     ];
     for (const [index, input] of inputs.entries()) {
       const request = new Request('http://agent.test/internal/v1/asset-graph', {
@@ -77,9 +77,10 @@ it('sends bounded, non-thinking JSON requests for extraction and matching', asyn
       }
     }
     expect(requests).toHaveLength(4);
-    for (const [index, request] of requests.entries()) {
+    for (const request of requests) {
       expect(request).toMatchObject({ thinking: { type: 'disabled' } });
-      expect(request.max_tokens ?? request.max_completion_tokens).toBe(index === 1 ? 128 : index === 3 ? 512 : 1280);
+      expect(request).not.toHaveProperty('max_tokens');
+      expect(request).not.toHaveProperty('max_completion_tokens');
     }
     for (const dimension of ['实体','概念','事件与情境','关系与机制','命题与观点'])
       expect(JSON.stringify(requests[0]?.messages)).toContain(dimension);

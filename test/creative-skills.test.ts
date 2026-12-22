@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { Mastra } from '@mastra/core';
-import { MASTRA_RESOURCE_ID_KEY, RequestContext } from '@mastra/core/request-context';
+import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY, RequestContext } from '@mastra/core/request-context';
 import { validateSkillContent } from '@mastra/core/skills';
 import { InMemoryStore } from '@mastra/core/storage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -290,6 +290,20 @@ const routes = {
 } as const;
 
 describe('1201 specialist routing', () => {
+  it('only turns off native specialist titles for hidden delegations', async () => {
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'true');
+    vi.resetModules();
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const requestContext = new RequestContext();
+    requestContext.set(MASTRA_RESOURCE_ID_KEY, 'owner');
+    for (const [id, agent] of Object.entries(creativeAgents)) {
+      requestContext.set(MASTRA_THREAD_ID_KEY, `huox-${id}-${'a'.repeat(64)}`);
+      expect((await agent.getDefaultOptions({ requestContext })).memory?.options?.generateTitle, id).toBe(false);
+      requestContext.set(MASTRA_THREAD_ID_KEY, 'standalone');
+      expect((await agent.getDefaultOptions({ requestContext })).memory?.options?.generateTitle, id).toBe(true);
+    }
+  });
+
   it('registers each specialist in the service and keeps the positioning consultation independent', async () => {
     vi.stubEnv('METRICS_ENABLED', 'false');
     vi.stubEnv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', '');
@@ -399,7 +413,11 @@ describe('1201 specialist routing', () => {
         expect(parentTools.filter(name => name.startsWith('agent-')).sort()).toEqual(Object.keys(routes).map(key => 'agent-' + key).sort());
         expect(parentTools).not.toContain('updateWorkingMemory');
         const childTools = requests[1].tools!.map(tool => tool.function.name);
-        expect(childTools).toContain('skill_read');
+        expect(childTools).toEqual(expect.arrayContaining(['skill', 'skill_read', 'skill_search']));
+        const catalog = messageText(requests[1]).match(/<available_skills>([\s\S]*?)<\/available_skills>/u)?.[1] ?? '';
+        const names = Array.from(catalog.matchAll(/<name>([^<]+)<\/name>/gu), match => match[1]);
+        expect(names.sort(), id).toEqual([...routes[id]].sort());
+        expect(messageText(requests[0])).not.toContain('<available_skills>');
         expect(childTools).not.toContain('preparePositioningReport');
         if (id === 'personal-inquiry' && turn > 0) {
           expect(messageText(requests[1])).toContain('完整交付_personal-inquiry_0');

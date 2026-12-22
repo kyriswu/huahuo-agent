@@ -21,7 +21,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it('waits for a native HuoX run after its reader leaves, through persistence, Server registration and title generation', async () => {
+it.each(['App', 'Studio'])('drains disconnected %s runs through persistence and the applicable title work', async origin => {
+  vi.resetModules();
+  const app = origin === 'App';
   vi.stubEnv('APP_ENV', 'test');
   vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
   vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
@@ -57,7 +59,7 @@ it('waits for a native HuoX run after its reader leaves, through persistence, Se
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
     const req = new Request(input, init);
     if (req.url === 'http://127.0.0.1:44112/internal/v1/chat/conversations/record') {
-      expect(await req.json()).toMatchObject({ conversationId: thread });
+      expect(await req.json()).toMatchObject({ conversationId: thread, title: 'first turn' });
       recordCalled.resolve();
       await finishRecord.promise;
       return Response.json({ success: true, data: { conversationId: thread }, traceId: 'native-drain' });
@@ -98,7 +100,7 @@ it('waits for a native HuoX run after its reader leaves, through persistence, Se
   }));
   const api = await createHonoServer(runtime);
   const send = (id: string) => api.request('/api/agents/huox/stream', { method: 'POST', headers,
-    body: JSON.stringify({ runId: id, memory: { thread }, messages: [{ id, role: 'user', content: 'first turn' }] }) });
+    body: JSON.stringify({ runId: app ? id : undefined, memory: { thread }, messages: [{ id, role: 'user', content: 'first turn' }] }) });
   try {
     const response = await send(runId);
     expect(response.status).toBe(200);
@@ -120,18 +122,16 @@ it('waits for a native HuoX run after its reader leaves, through persistence, Se
     expect(modelCalls).toBe(1);
 
     finishModel.resolve();
-    await recordCalled.promise;
+    await (app ? recordCalled.promise : titleCalled.promise);
     const memory = await storage.getStore('memory');
     const stored = await memory!.listMessagesById({ messageIds: [runId] });
     expect(stored.messages[0]).toMatchObject({ role: 'user', threadId: thread, resourceId: userId });
     expect(await Promise.race([drained, pause(30, 'waiting')])).toBe('waiting');
-    finishRecord.resolve();
-    await titleCalled.promise;
-    expect(await Promise.race([drained, pause(30, 'waiting')])).toBe('waiting');
-    finishTitle.resolve();
+    if (app) finishRecord.resolve();
+    else finishTitle.resolve();
     expect(await drained).toBe(true);
-    expect(await memory!.getThreadById({ threadId: thread })).toMatchObject({ title: 'Fixture chat title' });
-    expect(modelCalls).toBe(2);
+    expect(await memory!.getThreadById({ threadId: thread })).toMatchObject({ title: app ? 'first turn' : 'Fixture chat title' });
+    expect(modelCalls).toBe(app ? 1 : 2);
 
     const history = await memory!.listMessages({ threadId: thread });
     expect(history.messages.map(message => message.role)).toEqual(['user', 'assistant']);

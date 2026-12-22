@@ -17,7 +17,6 @@ export const weatherAgent = new LifecycleAgent({
   outputProcessors: [telemetryProcessor],
   memory: new ConversationMemory({
     options: {
-      lastMessages: mastraConfig.memoryLastMessages,
       generateTitle: mastraConfig.memoryGenerateTitle,
     },
   }),

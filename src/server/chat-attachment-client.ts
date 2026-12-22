@@ -32,12 +32,12 @@ export const prepareAttachmentSchema = attachmentMessageSchema.extend({
 export const removeAttachmentSchema = prepareAttachmentSchema.pick({ threadId: true, messageId: true, resourceId: true });
 
 const textFields = {
-  text: z.string().max(100_000),
+  text: z.string().min(1),
   totalChars: z.number().int().positive(),
   truncated: z.boolean(),
 };
 const completePrefix = ({ text, totalChars, truncated }: z.infer<z.ZodObject<typeof textFields>>) =>
-  [...text].length === Math.min(totalChars, 50_000) && truncated === (totalChars > 50_000);
+  truncated ? [...text].length < totalChars : [...text].length === totalChars;
 export const fileReadSelectionSchema = z.object({
   mode: z.enum(['summary', 'full', 'range', 'search']).default('summary'),
   startOffset: z.number().int().nonnegative().optional().describe('UTF-16 start position for range, or the nextOffset from a previous full read.'),
@@ -65,7 +65,7 @@ const fileFields = {
     chunkId: z.string().regex(/^[a-f0-9]{64}$/u),
     startOffset: z.number().int().nonnegative(),
     endOffset: z.number().int().positive(),
-    text: z.string().max(4_000),
+    text: z.string(),
     score: z.number().finite(),
   })).max(50).optional(),
 };
@@ -82,7 +82,7 @@ function validFileRead(value: FileReadResult) {
       text === matches.map(hit => '[' + hit.startOffset + ', ' + hit.endOffset + ')\n' + hit.text).join('\n\n');
   }
   return matches === undefined && startOffset !== undefined && endOffset !== undefined &&
-    startOffset < endOffset && endOffset <= sourceLength && endOffset - startOffset === text.length && text.length <= 40_000 &&
+    startOffset < endOffset && endOffset <= sourceLength && endOffset - startOffset === text.length &&
     nextOffset !== undefined && (nextOffset === null || nextOffset === endOffset && nextOffset < sourceLength) &&
     truncated === (startOffset > 0 || endOffset < sourceLength);
 }

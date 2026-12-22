@@ -13,6 +13,7 @@ interface ConversationTurn {
   identity: TrustedHuahuoIdentity;
   threadId: string;
   messageId: string;
+  title: string;
 }
 
 export const conversationTurn = new AsyncLocalStorage<ConversationTurn>();
@@ -20,7 +21,11 @@ export const conversationTurn = new AsyncLocalStorage<ConversationTurn>();
 const appTurn = z.object({
   runId: z.string().uuid(),
   memory: z.object({ thread: z.string().uuid() }),
-  messages: z.array(z.object({ id: z.string().uuid(), role: z.literal('user') })).length(1),
+  messages: z.array(z.object({
+    id: z.string().uuid(), role: z.literal('user'),
+    content: z.string().optional().catch(undefined),
+    parts: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional().catch(undefined),
+  })).length(1),
 });
 
 /** Only the App's native HuoX parent stream needs a Server list entry.
@@ -30,10 +35,12 @@ export const huoxConversationMiddleware: Middleware = async (context, next) => {
   if (context.req.method !== 'POST' || context.req.path !== '/api/agents/huox/stream') return next();
   const parsed = appTurn.safeParse(await context.req.raw.clone().json().catch(() => null));
   if (!parsed.success || parsed.data.messages[0].id !== parsed.data.runId) return next();
+  const message = parsed.data.messages[0];
   return conversationTurn.run({
     identity: getTrustedIdentity(context.get('requestContext')),
     threadId: parsed.data.memory.thread,
     messageId: parsed.data.runId,
+    title: titleFor(message.content ?? message.parts ?? []),
   }, next);
 };
 
@@ -42,9 +49,9 @@ function belongs(message: MastraDBMessage, turn: ConversationTurn): boolean {
     message.resourceId === turn.identity.userId;
 }
 
-function titleFor(message: MastraDBMessage): string {
-  const text = message.content.parts.map(part => part.type === 'text' ? part.text : '').join('')
-    .replace(/^所选能力：[^\r\n]*\r?\n/u, '').replace(/\0/gu, '').trim();
+function titleFor(content: string | { type: string; text?: string }[]): string {
+  const raw = typeof content === 'string' ? content : content.map(part => part.type === 'text' ? part.text : '').join('');
+  const text = raw.replace(/^所选能力：[^\r\n]*\r?\n/u, '').replace(/\0/gu, '').trim();
   return [...text].slice(0, 48).join('') || '新聊天';
 }
 
@@ -76,7 +83,7 @@ export function conversationRecorder(memory: Memory, turn: ConversationTurn): Ou
         const saved = (await storage?.listMessagesById({ messageIds: [turn.messageId] }))?.messages[0];
         if (!saved || !belongs(saved, turn)) return messageList;
         const first = messageList.get.remembered.db().find(message => belongs(message, turn)) ?? saved;
-        await record(turn, saved, titleFor(first));
+        await record(turn, saved, titleFor(first.content.parts));
       } catch (error) {
         // The chat transcript has already been saved; list registration can be retried independently.
         logger.warn('chat.conversation.record_failed', { outcome: 'error',

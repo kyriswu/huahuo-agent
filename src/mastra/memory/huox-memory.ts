@@ -1,3 +1,4 @@
+import type { MemoryConfigInternal } from '@mastra/core/memory';
 import type { WorkingMemoryInstructionArgs } from '@mastra/core/processors';
 import { PostgresStore } from '@mastra/pg';
 import { listHuoxPostgresThreads } from './huox-thread-page.ts';
@@ -8,6 +9,10 @@ import { conversationRecorder, conversationTurn } from '../huox-conversation-rec
 // itself only needs conversation history; style material is loaded by its owner.
 export class HuoxMemory extends ConversationMemory {
   override getWorkingMemoryInstruction(): string { return ''; }
+
+  override getMergedThreadConfig(config?: MemoryConfigInternal) {
+    return super.getMergedThreadConfig(conversationTurn.getStore() ? { ...config, generateTitle: false } : config);
+  }
 
   override async getOutputProcessors(...args: Parameters<ConversationMemory['getOutputProcessors']>) {
     const processors = await super.getOutputProcessors(...args);
@@ -44,6 +49,11 @@ export class HuoxMemory extends ConversationMemory {
     // A marked existing thread must not be recreated as a normal HuoX thread.
     const existing = await super.getThreadById({ threadId: args.thread.id });
     if (existing && isHuoxDelegationThread(existing.id, existing.metadata)) throw new Error('THREAD_PURPOSE_MISMATCH');
+    // Give Studio the App list title on the initial write, without a second model call or a later rename.
+    const turn = conversationTurn.getStore();
+    if (!existing && !args.thread.title && turn?.threadId === args.thread.id && turn.identity.userId === args.thread.resourceId) {
+      return super.saveThread({ ...args, thread: { ...args.thread, title: turn.title } });
+    }
     return super.saveThread(args);
   }
 }
