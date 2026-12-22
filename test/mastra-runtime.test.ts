@@ -250,10 +250,14 @@ describe('Mastra runtime compatibility', () => {
                 result: expect.objectContaining({ deliveryStatus: scenario.status }) }) }));
           }
           if (scenario.step) {
-            const childEvents = chunks.filter(chunk => chunk.type === 'tool-output')
-              .map(chunk => [chunk.payload.output.type, chunk.payload.output.payload?.toolName]);
+            const childSteps = chunks.filter(chunk => chunk.type === 'tool-output')
+              .map(chunk => chunk.payload.output);
+            const childEvents = childSteps.map(step => [step.type, step.payload?.toolName]);
             expect(childEvents).toEqual([['tool-call', 'skill'], ['tool-result', 'skill'],
               ['tool-call', 'skill_read'], ['tool-result', 'skill_read']]);
+            for (const step of childSteps) {
+              expect(step.payload).toMatchObject({ skillNameZh: '引流获客视频全流程' });
+            }
             expect(wire).not.toContain('INTERNAL_HANDOFF');
             expect(wire).not.toContain('references/student-dialogue.md');
           }
@@ -267,9 +271,17 @@ describe('Mastra runtime compatibility', () => {
         if (scenario.step) {
           expect(part.toolInvocation.result.subAgentToolResults.map((step: { toolName: string }) => step.toolName))
             .toEqual(['skill', 'skill_read']);
+          expect(part.toolInvocation.result.subAgentToolResults).toEqual([
+            expect.objectContaining({ args: { name: 'an-marketing' }, skillNameZh: '引流获客视频全流程' }),
+            expect.objectContaining({ args: { skillName: 'an-marketing' }, skillNameZh: '引流获客视频全流程' }),
+          ]);
           expect(JSON.stringify(requests.at(-1))).toContain(scenario.status === 'failed' ? '专业任务执行失败' : 'CHILD_NORMAL');
           expect(JSON.stringify(history)).not.toContain('INTERNAL_HANDOFF');
           expect(JSON.stringify(history)).not.toContain('references/student-dialogue.md');
+          expect(JSON.stringify(requests)).not.toContain('skillNameZh');
+          const memory = await storage.getStore('memory');
+          const original = await memory!.listMessages({ threadId: thread });
+          expect(JSON.stringify(original)).not.toContain('skillNameZh');
         }
       }
     } finally {

@@ -1,6 +1,7 @@
 import { TransformStream } from 'node:stream/web';
 import type { ChunkType, MastraStreamTransform } from '@mastra/core/stream';
 import { materialToolName, projectAssetSources, ragToolName } from '../chat-asset-sources.ts';
+import { huoxSkillDisplayName } from './skill-display-names.ts';
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -17,27 +18,34 @@ function skillArgs(toolName: unknown, value: unknown) {
   return key && typeof name === 'string' && /^[a-z0-9-]{1,80}$/u.test(name) ? { [key]: name } : {};
 }
 
-function projectChildTool(value: unknown) {
+function skillLabel(toolName: unknown, value: unknown) {
+  const args = skillArgs(toolName, value);
+  const name = args.name ?? args.skillName;
+  return name ? { skillNameZh: huoxSkillDisplayName(name) } : {};
+}
+
+function projectChildTool(value: unknown, labelSkills = false) {
   const tool = record(value);
   if (!tool || typeof tool.toolName !== 'string' || typeof tool.toolCallId !== 'string') return undefined;
   return {
     toolName: tool.toolName, toolCallId: tool.toolCallId, args: skillArgs(tool.toolName, tool.args),
+    ...(labelSkills && skillLabel(tool.toolName, tool.args)),
     ...(tool.isError === true && { isError: true }),
     ...(tool.preliminary === true && { preliminary: true }),
   };
 }
 
-/** Keep only fields the chat uses to describe actual child calls. */
-export function projectDelegationResult(value: unknown) {
+/** Delivery also stores these records. Add display labels only at public response boundaries. */
+export function projectDelegationResult(value: unknown, labelSkills = false) {
   const result = record(value);
   if (!result) return null;
   return {
     ...(typeof result.deliveryStatus === 'string' && { deliveryStatus: result.deliveryStatus }),
     ...(Array.isArray(result.subAgentToolResults) && {
-      subAgentToolResults: result.subAgentToolResults.map(projectChildTool).filter(tool => tool !== undefined),
+      subAgentToolResults: result.subAgentToolResults.map(tool => projectChildTool(tool, labelSkills)).filter(tool => tool !== undefined),
     }),
     ...(Array.isArray(result.subAgentPendingToolCalls) && {
-      subAgentPendingToolCalls: result.subAgentPendingToolCalls.map(projectChildTool).filter(tool => tool !== undefined),
+      subAgentPendingToolCalls: result.subAgentPendingToolCalls.map(tool => projectChildTool(tool, labelSkills)).filter(tool => tool !== undefined),
     }),
   };
 }
@@ -76,7 +84,7 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
       const { output: child, toolName, toolCallId } = chunk.payload;
       if (!isDelegationTool(toolName)) break;
       if (!['tool-call', 'tool-result', 'tool-error', 'tool-output-denied'].includes(child?.type)) return;
-      const step = projectChildTool(child.payload);
+      const step = projectChildTool(child.payload, true);
       if (!step) return;
       return { ...chunk, payload: { toolName, toolCallId,
         output: { type: child.type, runId: child.runId, from: child.from, payload: step } } };
@@ -100,10 +108,13 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
       }
       if (toolName === materialToolName) return;
       if (isDelegationTool(toolName)) {
-        return { ...chunk, payload: { toolName, toolCallId, isError, preliminary, result: projectDelegationResult(result) } };
+        return { ...chunk, payload: { toolName, toolCallId, isError, preliminary, result: projectDelegationResult(result, true) } };
       }
       break;
     }
+  }
+  if (chunk.type === 'tool-call' || chunk.type === 'tool-result' || chunk.type === 'tool-error') {
+    return { ...chunk, payload: { ...chunk.payload, ...skillLabel(chunk.payload.toolName, chunk.payload.args) } } as typeof chunk;
   }
   return chunk;
 }
@@ -117,10 +128,11 @@ export const compactHuoxStream: MastraStreamTransform = () => new TransformStrea
 
 function projectInvocation(value: unknown) {
   const call = record(value);
-  if (!call || !isDelegationTool(call.toolName)) return value;
+  if (!call) return value;
+  if (!isDelegationTool(call.toolName)) return { ...call, ...skillLabel(call.toolName, call.args) };
   const { toolCallId, toolName, state, result, isError } = call;
   return { toolCallId, toolName, state, args: {}, isError,
-    ...(result !== undefined && { result: projectDelegationResult(result) }),
+    ...(result !== undefined && { result: projectDelegationResult(result, true) }),
     ...(state === 'output-error' && { errorText: '专业任务执行失败' }),
   };
 }
@@ -130,7 +142,10 @@ function projectMessageParts(content: Record<string, unknown>) {
     ...content,
     ...(Array.isArray(content.parts) && { parts: content.parts.map(value => {
       const part = record(value);
-      if (part?.type !== 'tool-invocation' || !isDelegationTool(record(part.toolInvocation)?.toolName)) return value;
+      if (part?.type !== 'tool-invocation') return value;
+      if (!isDelegationTool(record(part.toolInvocation)?.toolName)) {
+        return { ...part, toolInvocation: projectInvocation(part.toolInvocation) };
+      }
       return { type: part.type, preliminary: part.preliminary, toolInvocation: projectInvocation(part.toolInvocation) };
     }) }),
     ...(Array.isArray(content.toolInvocations) && { toolInvocations: content.toolInvocations.map(projectInvocation) }),
