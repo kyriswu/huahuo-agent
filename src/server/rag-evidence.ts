@@ -13,7 +13,7 @@ const sourceImage = z.object({
 });
 const identity = z.object({
   documentKey: z.string().uuid(),
-  sourceType: z.enum(['content_asset','file','text']),
+  sourceType: z.literal('content_asset'),
   sourceRevision: z.string().min(1),
   title: z.string().optional(),
   partRevisionId: z.string().uuid().optional(),
@@ -43,8 +43,7 @@ function validRange(range:SourceRange):boolean {
   return range.sourceEnd>range.sourceStart && range.sourceEnd-range.sourceStart===range.content.length;
 }
 function sameSource(a:Passage,b:Passage):boolean {
-  return a.documentKey===b.documentKey && a.sourceType===b.sourceType &&
-    a.sourceRevision===b.sourceRevision && a.partRevisionId===b.partRevisionId;
+  return a.documentKey===b.documentKey && a.sourceRevision===b.sourceRevision && a.partRevisionId===b.partRevisionId;
 }
 function mergeImages(values:Image[]):Image[] {
   return [...new Map(values.map(value=>[JSON.stringify([value.resourceId,value.sourceStart,value.sourceEnd]),value])).values()];

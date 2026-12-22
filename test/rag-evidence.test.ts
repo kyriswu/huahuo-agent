@@ -28,4 +28,7 @@ describe('Live RAG evidence',()=>{
   it('rejects a source range inconsistent with the original length',()=>{
     expect(()=>projectRagEvidence({mode:'keyword',query:'test',results:[{...hit(0,9),sourceEnd:10}]})).toThrow('RAG_EVIDENCE_RANGE_INVALID');
   });
+  it.each(['file','text'])('rejects the retired %s ingestion source',sourceType=>{
+    expect(()=>projectRagEvidence({mode:'keyword',query:'test',results:[{...hit(0,9),sourceType}]})).toThrow();
+  });
 });
