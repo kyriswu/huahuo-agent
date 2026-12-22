@@ -151,6 +151,9 @@ it.each(['App', 'Studio'])('drains disconnected %s runs through persistence and 
     const history = await memory!.listMessages({ threadId: thread });
     expect(history.messages.map(message => message.role)).toEqual(['user', 'assistant']);
     expect(JSON.stringify(history.messages)).toContain('and final part');
+    const turnTiming = history.messages.find(message => message.role === 'assistant')!.content.metadata!.huahuoTurn;
+    expect(turnTiming).toMatchObject({ inputMessageId: runId, status: 'completed',
+      durationMs: expect.any(Number), finishedAt: expect.any(String) });
     expect(podLifecycle.pending).toBe(0);
   } finally {
     finishModel.resolve();

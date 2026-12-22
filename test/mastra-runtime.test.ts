@@ -261,8 +261,19 @@ describe('Mastra runtime compatibility', () => {
         expect(saved.status).toBe(200);
         const assistant = history.messages.find((message: { role: string }) => message.role === 'assistant');
         const part = assistant.content.parts.find((item: { type: string }) => item.type === 'tool-invocation');
+        const turnTiming = assistant.content.metadata.huahuoTurn;
+        expect(turnTiming).toMatchObject({ runId, inputMessageId: runId,
+          status: scenario.parent.reason === 'length' ? 'partial' : 'completed',
+          durationMs: expect.any(Number), startedAt: expect.any(String), finishedAt: expect.any(String) });
+        const callTiming = assistant.content.metadata.huahuoAgentCalls.find((call: {toolCallId:string}) =>
+          call.toolCallId === part.toolInvocation.toolCallId);
+        expect(callTiming).toMatchObject({ runId, agentId: 'marketing', durationMs: expect.any(Number) });
+        expect(callTiming.durationMs).toBeGreaterThanOrEqual(0);
+        expect(Date.parse(callTiming.finishedAt) - Date.parse(callTiming.startedAt)).toBe(callTiming.durationMs);
         for (const wire of [live, observed]) {
           const chunks = frames(wire);
+          expect(chunks).toContainEqual(expect.objectContaining({ type: 'data-huahuo-turn', data: turnTiming }));
+          expect(chunks).toContainEqual(expect.objectContaining({ type: 'data-huahuo-agent-call', data: callTiming }));
           if (scenario.status === 'failed') {
             expect(chunks).toContainEqual(expect.objectContaining({ type: 'tool-error',
               payload: expect.objectContaining({ toolName: 'agent-marketing' }) }));
@@ -456,6 +467,16 @@ describe('Mastra runtime compatibility', () => {
       const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
       const saved = await history.json();
       const assistant = saved.messages.find((message: { role: string }) => message.role === 'assistant');
+      const timings = assistant.content.metadata.huahuoAgentCalls;
+      expect(timings).toHaveLength(2);
+      expect(new Set(timings.map((call: { toolCallId: string }) => call.toolCallId)).size).toBe(2);
+      expect(timings.map((call: { agentId: string }) => call.agentId).sort()).toEqual(['marketing', 'personal-ip']);
+      for (const call of timings) {
+        expect(frames(parallel.wire)).toContainEqual(expect.objectContaining({ type: 'data-huahuo-agent-call', data: call }));
+        expect(call.status).toBe('completed');
+        expect(Date.parse(call.startedAt)).toBeGreaterThanOrEqual(Date.parse(assistant.content.metadata.huahuoTurn.startedAt));
+        expect(Date.parse(call.finishedAt)).toBeLessThanOrEqual(Date.parse(assistant.content.metadata.huahuoTurn.finishedAt));
+      }
       expect(assistant.content.parts.filter((part: { type: string }) => part.type === 'text')
         .map((part: { text: string }) => part.text).join('')).toBe(expected);
       expect(JSON.stringify(saved)).not.toContain(previousMarker);
