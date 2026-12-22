@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "id": "20261222-skill-display-names",
+  "id": "20261222-server-rag-evidence",
   "baseRevision": "abce416ed93d8ff61472bcdb98f1426150d52bf2",
   "services": [
     "agent"
@@ -15,11 +15,10 @@
     "reviewedFiles": [
       ".env.example",
       "src/mastra/config.ts",
-      "src/mastra/agents/skill-display-names.ts",
-      "src/mastra/agents/huox-stream.ts",
-      "src/mastra/agents/creative-agents.ts",
-      "src/mastra/agents/deep-positioning.ts",
-      "src/mastra/routes/huox-presentation.ts"
+      "src/server/rag-client.ts",
+      "src/server/rag-evidence.ts",
+      "src/mastra/tools/huahuo-rag-query-tool.ts",
+      "src/mastra/agents/huox-stream.ts"
     ],
     "changes": []
   },
