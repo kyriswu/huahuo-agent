@@ -10,3 +10,9 @@ export const signedImage = z.object({
   }),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
 });
+
+export const modelContentPart = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text'), text: z.string().min(1) }).strict(),
+  signedImage.extend({ type: z.literal('image') }).strict(),
+]);
+export type ModelContentPart = z.infer<typeof modelContentPart>;

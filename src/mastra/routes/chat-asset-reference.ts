@@ -204,6 +204,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
           if (explicit) turn.assetReference = { ...asset, contentAssetId, title: result.title,
             documentVersion: result.documentVersion, partRevisionId: result.partRevisionId };
           return { label, title: result.title, text: result.text, truncated: result.truncated, contentAssetId,
+            ...('modelContent' in result && { modelContent: result.modelContent }),
             ...(result.documentVersion && documentReader(result, signal, async (selection, readSignal) => {
               const read = await client.readAsset(contentAssetId, readSignal, selection);
               if (read.contentAssetId !== contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');

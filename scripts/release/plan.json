@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261222-huox-chat-asset",
-  "baseRevision": "a279ea8d9d97b0995bbdc007a7d02ef1452c9fec",
+  "id": "20261222-creative-asset-chat-images",
+  "baseRevision": "6692182f63511e02e97c6eb809c9ed5bd5138e1a",
   "services": [
     "agent"
   ],
@@ -13,7 +13,9 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/memory/huox-memory.ts"
+      "src/contracts/model-content.ts",
+      "src/server/chat-attachment-client.ts",
+      "src/mastra/chat-attachment-turn.ts"
     ],
     "changes": []
   },

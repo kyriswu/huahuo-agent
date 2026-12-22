@@ -31,7 +31,7 @@ export const readChatMaterials = createTool({
       const document = 'resolve' in reference ? await reference.resolve() : reference;
       const { label, title, contentAssetId } = document;
       if (mode === 'summary') return { label, title, contentAssetId, text: document.text, file: document.file,
-        image: document.image, truncated: document.truncated };
+        image: document.image, modelContent: document.modelContent, truncated: document.truncated };
       if (!document.read) throw new Error('FILE_DOCUMENT_READ_UNSUPPORTED');
       const file = await document.read(selection, context?.abortSignal);
       return { label, title, contentAssetId, text: file.text, file };

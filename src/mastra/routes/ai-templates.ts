@@ -5,21 +5,17 @@ import { z } from 'zod';
 
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
 import { agentModel } from '../model-config.ts';
-import { signedImage } from './image-input.js';
+import { modelContentPart } from '../../contracts/model-content.js';
 
 const fields = {
   prompt: z.string().trim().min(1),
   stream: z.boolean(),
 };
-const part = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: z.string().min(1) }).strict(),
-  signedImage.extend({ type: z.literal('image') }).strict(),
-]);
 const body = z.union([
   z.object({ ...fields, text: z.string().refine(value => value.trim().length > 0) }).strict(),
   z.object({
     ...fields,
-    content: z.array(part).min(1).max(2001)
+    content: z.array(modelContentPart).min(1).max(2001)
       .refine(parts => parts.some(item => item.type === 'image' || item.text.trim())),
   }).strict(),
 ]);

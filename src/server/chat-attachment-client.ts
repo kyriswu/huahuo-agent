@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { TrustedHuahuoIdentity } from '../auth/trusted-identity.js';
 import { ServerHttpClient } from './http-client.js';
+import { modelContentPart } from '../contracts/model-content.js';
 
 export const attachmentMessageSchema = z.object({
   threadId: z.string().uuid(),
@@ -106,7 +107,11 @@ const assetIdentity = z.object({
 });
 const assetReadSchema = z.union([
   assetIdentity.extend(fileFields).refine(validFileRead),
-  assetIdentity.extend(legacyFields).refine(completePrefix),
+  assetIdentity.extend({
+    ...legacyFields,
+    modelContent: z.array(modelContentPart).min(1).max(2001)
+      .refine(parts => parts.some(part => part.type === 'image')).optional(),
+  }).refine(completePrefix),
 ]);
 
 export class ChatAttachmentClient {

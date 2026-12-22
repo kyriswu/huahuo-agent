@@ -1699,6 +1699,82 @@ describe('Mastra runtime compatibility', () => {
     expect(JSON.stringify(prompt)).not.toContain('原文末句');
   });
 
+  it.each([false, true])('sends referenced creative asset images to the model in article order (mixed=%s)', async mixed => {
+    vi.resetModules();
+    const modelBase = 'http://127.0.0.1:44141/v1', serverBase = 'http://127.0.0.1:44142';
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', modelBase);
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', serverBase);
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    const owner = randomUUID(), session = randomUUID(), asset = randomUUID(), message = randomUUID();
+    const imageA = 'https://fixture.oss-cn-beijing.aliyuncs.com/a.png?x-oss-signature=a';
+    const imageB = 'https://fixture.oss-cn-beijing.aliyuncs.com/b.png?x-oss-signature=b';
+    const modelContent = [
+      { type: 'text', text: mixed ? '调整前' : '标题：测试' },
+      { type: 'image', imageUrl: imageA, mimeType: 'image/png' },
+      ...(mixed ? [{ type: 'text', text: '调整后' }, { type: 'image', imageUrl: imageB, mimeType: 'image/png' }] : []),
+    ];
+    const raw = '<KBIMAGE uuid="' + randomUUID() + '" />';
+    const expected = modelContent.map(part => part.type === 'image'
+      ? { type: 'image_url', image_url: { url: part.imageUrl } } : part);
+    const requests: ChatRequest[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url === serverBase + '/internal/v1/content-assets/read') {
+        expect(request.headers.get('x-huahuo-user-id')).toBe(owner);
+        expect(await request.json()).toEqual({ contentAssetId: asset });
+        return Response.json({ success: true, data: { contentAssetId: asset, title: '测量记录',
+          partRevisionId: randomUUID(), text: raw, totalChars: raw.length, truncated: false, modelContent }, traceId: 'fixture' });
+      }
+      if (request.url === modelBase + '/chat/completions') {
+        const body = await request.json() as ChatRequest;
+        requests.push(body);
+        if (body.messages.some(item => item.role === 'tool')) {
+          const user = body.messages.filter(item => item.role === 'user').at(-1);
+          expect(user?.content).toBeInstanceOf(Array);
+          expect((user!.content as unknown[]).slice(-expected.length)).toEqual(expected);
+          expect(JSON.stringify(body.messages)).not.toContain(raw);
+          return chatResponse(body, { role: 'assistant', content: '已查看文章原图' }, 'stop');
+        }
+        return chatResponse(body, { role: 'assistant', tool_calls: [{
+          id: 'creative-read', type: 'function', function: { name: 'readChatMaterials', arguments: '{}' },
+        }] }, 'tool_calls');
+      }
+      throw new Error('Unexpected fixture request: ' + request.url);
+    }));
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const runtime = new Mastra({ agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway },
+      storage: new InMemoryStore({ id: 'creative-vision' }), logger: false,
+      server: { auth, middleware: [identity, createChatAssetReferenceMiddleware(huoxAgent)] } });
+    try {
+      const api = await createHonoServer(runtime);
+      const thread = randomUUID();
+      const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+        'x-huahuo-session-id': session, 'x-huahuo-auth-method': 'bearer' };
+      const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers, body: JSON.stringify({
+        messages: [{ id: message, role: 'user', parts: [{ type: 'text', text: '图中记录是什么？' }],
+          metadata: { assetReference: { contentAssetId: asset } } }],
+        memory: { thread }, modelSettings: { maxRetries: 0 },
+      }) });
+      const stream = await response.text();
+      expect(response.status, stream).toBe(200);
+      expect(stream).toContain('已查看文章原图');
+      expect(requests).toHaveLength(2);
+      const history = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      expect(history.status).toBe(200);
+      expect(await history.text()).not.toContain('x-oss-signature');
+      expect(stream).not.toContain('x-oss-signature');
+    } finally {
+      await runtime.shutdown();
+    }
+  }, 20_000);
+
   it('uses a shared file version for attachment and asset references and lets the model read by intent', async () => {
     vi.resetModules();
     const modelBaseUrl = 'http://127.0.0.1:44131/v1';
