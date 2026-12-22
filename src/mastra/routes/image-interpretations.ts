@@ -3,16 +3,10 @@ import { LifecycleAgent } from '../lifecycle-agent.js';
 import { registerApiRoute } from '@mastra/core/server';
 import { z } from 'zod';
 import { readTrustedIdentity } from '../../auth/trusted-identity.js';
+import { signedImage } from './image-input.js';
 
-const body = z.object({
+const body = signedImage.extend({
   prompt: z.string().trim().min(1),
-  imageUrl: z.string().max(8192).url().refine(value => {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password && !url.port
-      && !url.hostname.includes('-internal.')
-      && /^[a-z0-9][a-z0-9-]*\.oss-[a-z0-9-]+\.aliyuncs\.com$/u.test(url.hostname);
-  }),
-  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
 }).strict();
 type Input = z.infer<typeof body>;
 type Generate = (input: Input, signal: AbortSignal) => Promise<string>;

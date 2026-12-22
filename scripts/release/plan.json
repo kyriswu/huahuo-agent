@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261222-chat-history-details",
-  "baseRevision": "99417e5e882b9fd8485d2b455d51bb092b82b745",
+  "id": "20261222-multimodal-asset-outlines",
+  "baseRevision": "d462891f2430d092c12250b62f7092bebc627fcb",
   "services": [
     "agent"
   ],
@@ -13,11 +13,10 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/mastra/agents/huox.ts",
-      "src/mastra/agents/huox-timing.ts",
-      "src/mastra/routes/huox-presentation.ts",
-      "src/server/chat-message-asset-client.ts",
-      "src/application/chat-history-assets.ts"
+      "src/mastra/routes/ai-templates.ts",
+      "src/mastra/routes/image-input.ts",
+      "src/mastra/routes/image-interpretations.ts",
+      "src/mastra/model-config.ts"
     ],
     "changes": []
   },

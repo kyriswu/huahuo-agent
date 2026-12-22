@@ -23,7 +23,10 @@ by the deployment. Future Agent replicas sit behind that endpoint; applications
 do not select blue/green slots or maintain replica IP lists. Server's template
 client uses its `HUAHUO_AGENT_BASE_URL` setting for the private Agent origin.
 The authenticated `POST /internal/v1/ai-template-runs` route accepts a published
-prompt and source text and returns text as JSON or incremental NDJSON.
+prompt with either source `text` or ordered `content` blocks. Content blocks
+carry text or a public HTTPS OSS image URL and its MIME type. The entire source
+is sent as one user message to the model, and the result is text as JSON or
+incremental NDJSON.
 Agent's shared HTTP transport has no automatic retry. The current single-port Agent
 release allows a short interruption; IP/name support does not imply zero-loss
 rolling updates or resumption of an interrupted model stream.

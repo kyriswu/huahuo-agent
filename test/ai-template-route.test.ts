@@ -27,7 +27,7 @@ async function call(route: ReturnType<typeof createAiTemplateRoute>, json: objec
   return response;
 }
 
-describe('internal AI template text adapter', () => {
+describe('internal AI template adapter', () => {
   it('lets the model service choose the output token budget', async () => {
     vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
     const fetcher = vi.fn<typeof fetch>(async (url, init) => {
@@ -47,6 +47,62 @@ describe('internal AI template text adapter', () => {
       expect(await response.json()).toEqual({ text: '完整纲要' });
       expect(fetcher).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
+  it.each([
+    { stream:false, mixed:false }, { stream:false, mixed:true }, { stream:true, mixed:true },
+  ])('sends a complete ordered text/image message in one model call ($stream, $mixed)', async ({stream,mixed}) => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'test-deepseek-key');
+    const imageA = 'https://bucket.oss-cn-beijing.aliyuncs.com/first.png?Signature=a';
+    const imageB = 'https://bucket.oss-cn-beijing.aliyuncs.com/second.png?Signature=b';
+    const content = mixed ? [
+      { type: 'text', text: '标题：读数\n\n调校前' },
+      { type: 'image', imageUrl: imageA, mimeType: 'image/png' },
+      { type: 'text', text: '调校后' },
+      { type: 'image', imageUrl: imageB, mimeType: 'image/png' },
+    ] : [{ type: 'image', imageUrl: imageA, mimeType: 'image/png' }];
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const request = new Request(url, init);
+      expect(request.url).toMatch(/^https:\/\/api\.deepseek\.com\/(?:v1\/)?chat\/completions$/u);
+      const body = await request.json();
+      const expected = mixed ? [
+          { type: 'text', text: '标题：读数\n\n调校前' },
+          { type: 'image_url', image_url: { url: imageA } },
+          { type: 'text', text: '调校后' },
+          { type: 'image_url', image_url: { url: imageB } },
+      ] : [{ type: 'image_url', image_url: { url: imageA } }];
+      expect(body.messages.filter((message: { role: string }) => message.role === 'user')).toEqual([
+        { role: 'user', content: expected },
+      ]);
+      const common = { id: 'fixture-outline', model: 'deepseek-v4-flash', created: 1 };
+      if (!stream) return Response.json({ ...common, object: 'chat.completion',
+        choices: [{ index: 0, message: { role: 'assistant', content: '完整纲要' }, finish_reason: 'stop' }] });
+      const chunks = [{ delta: { role: 'assistant', content: '完整纲要' }, finish_reason: null }, { delta: {}, finish_reason: 'stop' }];
+      return new Response(chunks.map(choice => 'data: ' + JSON.stringify({
+        ...common, object: 'chat.completion.chunk', choices: [{ index: 0, ...choice }],
+      }) + '\n\n').join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      const response = await call(createAiTemplateRoute(), { prompt: input.prompt, content, stream }, true, new Mastra({ logger: false }));
+      expect(response.status).toBe(200);
+      if (stream) expect(JSON.parse((await response.text()).trim().split('\n').at(-1)!)).toEqual({ type: 'result', text: '完整纲要' });
+      else expect(await response.json()).toEqual({ text: '完整纲要' });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
+  it('admits an image without text but rejects internal URLs and ambiguous sources', async () => {
+    const generate = vi.fn(async function* () { yield '图中概要'; });
+    const route = createAiTemplateRoute(generate);
+    const image = { type: 'image', imageUrl: 'https://bucket.oss-cn-beijing.aliyuncs.com/only.png', mimeType: 'image/png' };
+    const request = { prompt: input.prompt, stream: false, content: [image] };
+    expect(await (await call(route, request)).json()).toEqual({ text: '图中概要' });
+    expect((await call(route, { ...request, text: '重复输入' })).status).toBe(400);
+    for (const imageUrl of ['asset://100', 'https://bucket.oss-cn-beijing-internal.aliyuncs.com/only.png', 'http://127.0.0.1/only.png']) {
+      expect((await call(route, { ...request, content: [{ ...image, imageUrl }] })).status).toBe(400);
+    }
+    expect(generate).toHaveBeenCalledTimes(1);
   });
 
   it('requires trusted identity and accepts only the execution contract', async () => {
