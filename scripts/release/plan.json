@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261224-mastra-1-91",
-  "baseRevision": "26478e223c558ee9896b9350423e67886b048a5c",
+  "id": "20261224-chat-message-search",
+  "baseRevision": "5e038e7202964e7ae1ac5d025d769f5c17a458e7",
   "services": [
     "agent"
   ],

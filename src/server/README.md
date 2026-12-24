@@ -78,9 +78,11 @@ trusted user/session identity. `chat-conversation-client.ts` validates the plain
 business payload and retries the identical request once on network/timeout,
 retryable Server errors or 5xx (3 seconds per attempt).
 
-The native App stream and the existing Server Worker envelope are supported.
-After native message persistence, Agent first sends `conversationId`, `title`
-and the saved user message's `messageAt`. On a completed answer it snapshots the
+The App stream and queued attachment dispatch identify the user message by the same
+`runId` and message ID. After native persistence, Agent sends `conversationId`,
+`title` and the saved user message's `messageAt`. The initial receipt also carries
+searchable user text and the main agent's final answer when available. On a
+completed answer it snapshots the
 cumulative visible user/assistant text of that user's parent thread, then
 generates a 1–2 sentence list preview in the background using the configured
 Agent model. Tools, reasoning, child threads and resource working memory are

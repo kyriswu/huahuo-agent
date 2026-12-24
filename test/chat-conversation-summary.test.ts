@@ -13,7 +13,7 @@ const { createHonoServer } = await import(cliRequire.resolve('@mastra/deployer/s
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-type Receipt = { conversationId: string; title: string; messageAt: string; summary?: string };
+type Receipt = import('../src/server/chat-conversation-client.js').ConversationRecord;
 type SummaryResult = { text: string; finishReason?: string };
 async function fixture(summarize: (transcript: string, signal: AbortSignal) => Promise<SummaryResult>, retrySummary = false) {
   vi.resetModules();
@@ -111,8 +111,8 @@ it('finishes chat before summary, snapshots cumulative text and preserves timest
     release();
     await app.settled();
     const initial = app.receipts.filter(item => !item.summary);
-    expect(app.receipts.find(item => item.summary === 'First summary.')).toEqual({ ...initial[0], summary: 'First summary.' });
-    expect(app.receipts.find(item => item.summary === 'Second summary.')).toEqual({ ...initial[1], summary: 'Second summary.' });
+    expect(app.receipts.find(item => item.summary === 'First summary.')).toEqual({ ...initial[0], searchMessages: undefined, summary: 'First summary.' });
+    expect(app.receipts.find(item => item.summary === 'Second summary.')).toEqual({ ...initial[1], searchMessages: undefined, summary: 'Second summary.' });
     const memory = await app.storage.getStore('memory');
     const history = await memory!.listMessages({ threadId: app.thread, perPage: false });
     expect(history.messages.map(message => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
@@ -150,7 +150,7 @@ it('retries summary reporting with identical content and saved timestamp without
     expect(app.summaryCalls()).toBe(1);
     expect(app.receipts).toHaveLength(3);
     expect(app.receipts[1]).toEqual(app.receipts[2]);
-    expect(app.receipts[1]).toEqual({ ...app.receipts[0], summary: '😀'.repeat(500) });
+    expect(app.receipts[1]).toEqual({ ...app.receipts[0], searchMessages: undefined, summary: '😀'.repeat(500) });
   } finally { await app.close(); }
 });
 
