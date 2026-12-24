@@ -95,7 +95,7 @@ describe('Mastra runtime compatibility', () => {
       'content-type': 'application/json', 'x-huahuo-user-id': owner,
       'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer',
     };
-    const notifications: Array<{ conversationId: string; title: string; messageAt: string; summary?: string }> = [];
+    const notifications: import('../src/server/chat-conversation-client.js').ConversationRecord[] = [];
     const summaryRequests: ChatRequest[] = [];
     const persistedAtNotification: Array<{ messageId?: string; role?: string; owner?: string; thread?: string; messageAt?: string; caller?: string | null }> = [];
     const sent: Array<{ id: string; text: string }> = [];
@@ -143,7 +143,11 @@ describe('Mastra runtime compatibility', () => {
       await vi.waitFor(() => expect(notifications).toHaveLength(3));
       expect(notifications[0]).toEqual(notifications[1]);
       expect(notifications[0].title).toBe('第一轮测试');
-      expect(notifications[2]).toEqual({ ...notifications[0], summary: '累计对话摘要1' });
+      expect(notifications[0].searchMessages).toEqual([
+        { messageId: sent[0].id, role: 'user', text: '第一轮测试', createdAt: notifications[0].messageAt },
+        { messageId: expect.any(String), role: 'assistant', text: '回复1', createdAt: expect.any(String) },
+      ]);
+      expect(notifications[2]).toEqual({ ...notifications[0], searchMessages: undefined, summary: '累计对话摘要1' });
       expect(JSON.stringify(summaryRequests[0])).toContain('回复1');
       expect((await nativeStorage!.getThreadById({ threadId: thread }))?.title).toBe('第一轮测试');
       await nativeStorage!.updateThread({ id: thread, title: '手动命名' });
@@ -154,7 +158,8 @@ describe('Mastra runtime compatibility', () => {
       await vi.waitFor(() => expect(notifications).toHaveLength(5));
       expect(notifications[3].title).toBe('第一轮测试');
       expect(Date.parse(notifications[3].messageAt)).toBeGreaterThan(Date.parse(notifications[0].messageAt));
-      expect(notifications[4]).toEqual({ ...notifications[3], summary: '累计对话摘要2' });
+      expect(notifications[3].searchMessages?.map(message => message.text)).toEqual(['第二轮测试', '回复2']);
+      expect(notifications[4]).toEqual({ ...notifications[3], searchMessages: undefined, summary: '累计对话摘要2' });
       for (const text of ['第一轮测试', '第二轮测试', '回复1', '回复2']) {
         expect(JSON.stringify(summaryRequests[1])).toContain(text);
       }
@@ -169,19 +174,12 @@ describe('Mastra runtime compatibility', () => {
       expect(stored.messages.map(message => message.role).sort()).toEqual(['assistant', 'assistant', 'user', 'user']);
       for (const value of ['第一轮测试', '第二轮测试', '回复1', '回复2']) expect(JSON.stringify(stored)).toContain(value);
 
-      const legacy = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
-        body: JSON.stringify({ memory: { thread: randomUUID() }, messages: [{ role: 'user', content: 'Server 旧入口' }] }) });
-      expect(legacy.status, await legacy.text()).toBe(200);
+      const untracked = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ memory: { thread: randomUUID(), resource: owner },
+          messages: [{ role: 'user', content: '仅供模型使用的附件描述' }] }) });
+      expect(untracked.status, await untracked.text()).toBe(200);
       expect(notifications).toHaveLength(5);
-      const workerThread = randomUUID();
-      const worker = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
-        body: JSON.stringify({ memory: { thread: workerThread, resource: owner },
-          messages: [{ role: 'user', content: 'Server Worker 对话' }] }) });
-      expect(worker.status, await worker.text()).toBe(200);
-      await vi.waitFor(() => expect(notifications).toHaveLength(7));
-      expect(notifications[6]).toEqual({ ...notifications[5], conversationId: workerThread, summary: '累计对话摘要3' });
-      expect(JSON.stringify(summaryRequests[2])).toContain('Server Worker 对话');
-      expect(JSON.stringify(summaryRequests[2])).not.toContain('第一轮测试');
+      expect(summaryRequests).toHaveLength(2);
     } finally {
       if ('close' in storage) await storage.close();
     }
@@ -1063,15 +1061,18 @@ describe('Mastra runtime compatibility', () => {
     const runId = randomUUID(), resourceId = randomUUID(), taskId = randomUUID(), dispatchId = randomUUID();
     const prompt = '请告诉我文件里记录的元素';
     const text = '验收文件记录的元素为 Zirconium。';
-    const input = { threadId, runId, prompt, attachments: [{ resourceId }] };
+    const image = { resourceId: randomUUID(), fileName: '实验照片.png', mimeType: 'image/png', kind: 'image',
+      state: 'ready', url: 'https://assets.example/photo.png?signature=fixture' };
+    const input = { threadId, runId, prompt, attachments: [{ resourceId }, { resourceId: image.resourceId }] };
     const receipt = { resourceId, fileName: 'fixture.pdf', mimeType: 'application/pdf', kind: 'document', taskId };
     let state = 'preparing', admitted = false, claimed = false;
     const modelRequests: ChatRequest[] = [];
     const scopedCalls: string[] = [];
+    const indexed: string[] = [];
     const reply = (data: unknown, status = 200) => Response.json({ success: true, data, traceId: 'attachment-handoff' }, { status });
     const rejected = () => Response.json({ success: false, error: { code: 'CHAT_AGENT_DISPATCH_STALE' },
       traceId: 'attachment-handoff' }, { status: 409 });
-    const status = () => ({ ...input, attachments: [{ ...receipt, state: state === 'preparing' ? 'processing' : 'ready' }],
+    const status = () => ({ ...input, attachments: [{ ...receipt, state: state === 'preparing' ? 'processing' : 'ready' }, image],
       state, createdAt: new Date().toISOString(), errorCode: null });
     vi.stubGlobal('fetch', vi.fn(async (raw: string | URL | Request, init?: RequestInit) => {
       const request = new Request(raw, init);
@@ -1086,7 +1087,7 @@ describe('Mastra runtime compatibility', () => {
           expect(JSON.stringify(body)).toContain(text);
           return chatResponse(body, { role: 'assistant', content: '文件记录的是 Zirconium。' }, 'stop');
         }
-        return chatResponse(body, { role: 'assistant', tool_calls: [{
+        return chatResponse(body, { role: 'assistant', content: '正在查看文件', tool_calls: [{
           id: 'read-fixture', type: 'function', function: { name: 'readChatMaterials', arguments: '{}' },
         }] }, 'tool_calls');
       }
@@ -1118,7 +1119,7 @@ describe('Mastra runtime compatibility', () => {
       scopedCalls.push(route);
       if (route === '/internal/v1/chat/attachments/refs') {
         expect(body).toEqual({ threadId, messageId: runId, attachments: input.attachments, action: 'commit' });
-        return reply({ attachments: [{ ...receipt, state: 'ready' }] });
+        return reply({ attachments: [{ ...receipt, state: 'ready' }, image] });
       }
       if (route === '/internal/v1/chat/attachments/read') {
         expect(body).toMatchObject({ threadId, messageId: runId, resourceId });
@@ -1126,6 +1127,7 @@ describe('Mastra runtime compatibility', () => {
       }
       if (route === '/internal/v1/chat/conversations/record') {
         expect(body).toMatchObject({ conversationId: threadId });
+        for (const message of body.searchMessages ?? []) indexed.push(message.text);
         return reply({ conversationId: threadId });
       }
       throw new Error('Unexpected fixture route: ' + route);
@@ -1176,7 +1178,9 @@ describe('Mastra runtime compatibility', () => {
       expect(result.status, wire).toBe(200);
       expect(wire).toContain('文件记录的是 Zirconium');
       expect(modelRequests).toHaveLength(2);
+      expect(JSON.stringify(modelRequests[0])).toContain(image.url);
       expect(scopedCalls).toContain('/internal/v1/chat/attachments/read');
+      expect(indexed).toEqual([prompt, '文件记录的是 Zirconium。']);
       state = 'succeeded';
       expect((await post(second.api, '/api/chat/agent-turns/dispatch', native, { 'x-huahuo-chat-dispatch': dispatchId })).status).toBe(409);
       expect((await post(second.api, '/api/agents/huox/stream', native)).status).toBe(409);
