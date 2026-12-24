@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261222-creative-asset-chat-images",
-  "baseRevision": "6692182f63511e02e97c6eb809c9ed5bd5138e1a",
+  "id": "20261224-mastra-1-91",
+  "baseRevision": "26478e223c558ee9896b9350423e67886b048a5c",
   "services": [
     "agent"
   ],
@@ -13,9 +13,14 @@
   "configuration": {
     "mode": "reuse",
     "reviewedFiles": [
-      "src/contracts/model-content.ts",
-      "src/server/chat-attachment-client.ts",
-      "src/mastra/chat-attachment-turn.ts"
+      "package.json",
+      "pnpm-lock.yaml",
+      ".env.example",
+      "Dockerfile",
+      "src/mastra/config.ts",
+      "src/mastra/index.ts",
+      "k8s/base/deployment.yaml",
+      "k8s/overlays/test/deployment.yaml"
     ],
     "changes": []
   },
