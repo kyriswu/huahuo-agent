@@ -10,7 +10,9 @@ import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
 import { huahuoRagQueryTool } from '../tools/huahuo-rag-query-tool.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
-import { huoxAssetScope } from './huox-asset-scope.ts';
+import { getRecordingStatus } from '../tools/recording-status.js';
+import { getAssetActivity, analyzeAssetActivity, activityOutputGuard } from '../tools/asset-activity.js';
+import { huoxAssetScope, materialAnswerGuard } from './huox-asset-scope.ts';
 import { onlineSearch, urlFetch } from '../tools/mcp/index.ts';
 import { HuoxMemory } from '../memory/huox-memory.ts';
 import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
@@ -52,7 +54,8 @@ export const huoxAgent = new LifecycleAgent({
       maxSteps: 20,
       experimentalTransform: compactHuoxStream,
       inputProcessors: [timing.processor, ...huoxInputProcessors, delivery.inputProcessor],
-      outputProcessors: [delivery.processor, timing.processor, telemetryProcessor],
+      outputProcessors: [materialAnswerGuard, ...(mastraConfig.activityEnabled ? [activityOutputGuard] : []),
+        delivery.processor, timing.processor, telemetryProcessor],
       delegation: {
         hookErrorStrategy: 'throw',
         // Keep each specialist's follow-ups in its own thread under the authenticated
@@ -128,8 +131,11 @@ export const huoxAgent = new LifecycleAgent({
     },
   }),
   tools: {
+    ...(mastraConfig.activityEnabled && { getAssetActivity }),
+    ...(mastraConfig.activityEnabled && mastraConfig.activityCodeEnabled && { analyzeAssetActivity }),
     huahuoRagQueryTool,
     readChatMaterials,
+    getRecordingStatus,
     onlineSearch,
     urlFetch,
   },
