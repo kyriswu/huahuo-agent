@@ -26,6 +26,7 @@
     "@mastra/observability": "1.25.3",
     "@mastra/otel-bridge": "1.6.7",
     "@mastra/pg": "1.41.1",
+    "@mastra/quickjs": "0.2.0",
     "@opentelemetry/api": "1.9.0",
     "@opentelemetry/context-async-hooks": "2.12.1",
     "@opentelemetry/core": "2.12.1",

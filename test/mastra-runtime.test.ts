@@ -70,6 +70,117 @@ afterEach(() => {
 });
 
 describe('Mastra runtime compatibility', () => {
+  it.each([
+    ['getAssetActivity', 'cliproxy'], ['analyzeAssetActivity', 'cliproxy'],
+    ['getAssetActivity', 'deepseek'], ['analyzeAssetActivity', 'deepseek'],
+  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider) => {
+    vi.resetModules();
+    const owner = randomUUID();
+    const env = {
+      APP_ENV: 'test', MODEL_PROVIDER: provider, CLIPROXY_BASE_URL: 'http://127.0.0.1:44116/v1',
+      DEEPSEEK_API_KEY: 'fixture', DEEPSEEK_MODEL: 'deepseek-v4-flash',
+      CLIPROXY_API_KEY: 'fixture', CLIPROXY_MODEL: 'fixture', MASTRA_MEMORY_GENERATE_TITLE: 'false',
+      HUAHUO_SERVER_BASE_URL: 'http://127.0.0.1:44112', HUOX_ACTIVITY_ENABLED: 'true',
+      HUOX_ACTIVITY_CODE_ENABLED: 'true', HUOX_ACTIVITY_USER_IDS: owner,
+    };
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { huoxPresentationMiddleware } = await import('../src/mastra/routes/huox-presentation.ts');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+    const storage = new InMemoryStore({ id: 'huox-activity' });
+    const runtime = new Mastra({
+      agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false,
+      server: { auth, middleware: [identity, huoxPresentationMiddleware, createChatAssetReferenceMiddleware(huoxAgent)] },
+    });
+    const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer' };
+    const requests: ChatRequest[] = [];
+    const reads: Request[] = [];
+    const analysis = name === 'analyzeAssetActivity';
+    let fail = false;
+    const code = '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.recorder_card>=3 && d.bySource.free_create===0).map(d=>d.date)}';
+    const args = { days: 7, ...(analysis ? {code} : {}) };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith('/internal/v1/content-assets/activity')) {
+        reads.push(request);
+        if (fail && !analysis) return Response.json({ success: false }, { status: 503 });
+        return Response.json({ success: true, traceId: 'activity-test', data: {
+          timeZone: 'Asia/Shanghai', asOf: '2026-12-21T03:00:00Z', complete: true,
+          fromDate: '2026-12-14', toDateExclusive: '2026-12-21',
+          rows: [{ date: '2026-12-17', assetKind: 'audio', sourceKind: 'recorder_card', count: 5 }],
+        } });
+      }
+      if (!request.url.startsWith(env.CLIPROXY_BASE_URL) && request.url !== 'https://api.deepseek.com/chat/completions')
+        throw new Error('Unexpected request');
+      const body = await request.json() as ChatRequest;
+      requests.push(body);
+      if (requests.length > 2 && (!fail || body.messages.at(-1)?.role === 'tool'))
+        return chatResponse(body, { role: 'assistant', content: 'UNVERIFIED_TOTAL' }, 'stop');
+      if (fail) return chatResponse(body, { role: 'assistant', tool_calls: [
+        {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({days:7, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
+      ] }, 'tool_calls');
+      if (body.messages.at(-1)?.role === 'tool') return chatResponse(body, { role: 'assistant', content: '统计完成' }, 'stop');
+      return chatResponse(body, { role: 'assistant', tool_calls: [
+        {id:'activity-1', type:'function', function:{name, arguments:JSON.stringify(args)}},
+        {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7}'}},
+      ] }, 'tool_calls');
+    }));
+    const api = await createHonoServer(runtime);
+    const thread = randomUUID(), runId = randomUUID();
+    try {
+      const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user',
+          content: analysis ? '过去7天哪些天录音卡新增至少3条但没有自由创作？' : '我过去7天新增多少条录音卡资产？' }] }) });
+      const live = await response.text();
+      expect(response.status).toBe(200);
+      expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual([name]);
+      expect(requests[0]?.tool_choice).toMatchObject({type:'function',function:{name}});
+      if (provider === 'deepseek') expect(requests[0]?.thinking).toEqual({type: 'disabled'});
+      expect(requests[1]?.tools?.map(tool => tool.function.name)).not.toContain(name);
+      expect(reads).toHaveLength(1);
+      expect(reads[0]!.headers.get('x-huahuo-user-id')).toBe(owner);
+      expect(await reads[0]!.json()).toEqual({days:7});
+      expect(JSON.stringify(requests[1]?.messages.at(-2))).toContain(analysis ? '2026-12-17' : '录音卡 5 条');
+      const replay = await api.request('/api/agents/huox/observe', { method: 'POST', headers,
+        body: JSON.stringify({ runId }), signal: AbortSignal.timeout(3000) });
+      const saved = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
+      expect(replay.status).toBe(200);
+      expect(saved.status).toBe(200);
+      const persisted = await storage.getStore('memory');
+      const history = await persisted!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
+      for (const value of [live, await replay.text(), await saved.text(), JSON.stringify(history)]) {
+        expect(value).toContain(name);
+        if (analysis) {
+          expect(value).toContain('2026-12-17');
+          expect(value).toContain('录音卡 5 条');
+        } else expect(value).toContain('录音卡 5 条');
+        expect(value).not.toContain('PRIVATE_SCRIPT');
+        expect(value).not.toContain('external_readDailyCounts');
+        expect(value).not.toContain('bySource');
+        expect(value).not.toContain('byKind');
+      }
+      const missing = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId: randomUUID(), memory: { thread: randomUUID() },
+          messages: [{ id: randomUUID(), role: 'user', content: '我过去7天新增多少条录音卡资产？' }] }) });
+      expect(await missing.text()).not.toContain('UNVERIFIED_TOTAL');
+      expect(reads).toHaveLength(1);
+      fail = true;
+      const failedThread = randomUUID();
+      const failed = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
+        body: JSON.stringify({ runId: randomUUID(), memory: { thread: failedThread },
+          messages: [{ id: randomUUID(), role: 'user',
+            content: analysis ? '过去7天哪些天有自由创作？' : '我过去7天新增多少条录音卡资产？' }] }) });
+      const failure = await failed.text();
+      expect(failure).not.toContain('UNVERIFIED_TOTAL');
+      expect(failure).toContain(analysis ? '日期筛选失败' : '统计未完成');
+      const failedHistory = await persisted!.listMessages({ threadId: failedThread, resourceId: owner, perPage: false });
+      expect(JSON.stringify(failedHistory)).not.toContain('UNVERIFIED_TOTAL');
+      expect(reads).toHaveLength(2);
+    } finally { await storage.close(); }
+  });
   it('records the App parent thread after native persistence and retries the same saved message', async () => {
     vi.resetModules();
     vi.stubEnv('APP_ENV', 'test');

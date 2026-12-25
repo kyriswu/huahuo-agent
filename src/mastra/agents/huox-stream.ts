@@ -2,6 +2,7 @@ import { TransformStream } from 'node:stream/web';
 import type { ChunkType, MastraStreamTransform } from '@mastra/core/stream';
 import { materialToolName, projectAssetSources, ragToolName } from '../chat-asset-sources.ts';
 import { huoxSkillDisplayName } from './skill-display-names.ts';
+import { isActivityTool, projectActivity } from '../tools/asset-activity.js';
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -68,7 +69,7 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
         output: { usage: output.usage }, messages: { all: [], user: [], nonUser: [] } } };
     }
     case 'tool-call-delta':
-      if (!chunk.payload.toolName || isDelegationTool(chunk.payload.toolName)) return;
+      if (!chunk.payload.toolName || isDelegationTool(chunk.payload.toolName) || isActivityTool(chunk.payload.toolName)) return;
       break;
     case 'tool-call-input-streaming-start': {
       const { toolName, toolCallId } = chunk.payload;
@@ -77,7 +78,7 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
     }
     case 'tool-call': {
       const { toolName, toolCallId } = chunk.payload;
-      if (isDelegationTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, args: {} } };
+      if (isDelegationTool(toolName) || isActivityTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, args: {} } };
       break;
     }
     case 'tool-output': {
@@ -91,6 +92,7 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
     }
     case 'tool-error': {
       const { toolName, toolCallId } = chunk.payload;
+      if (isActivityTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, error: '统计未完成' } };
       if (isDelegationTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, error: '专业任务执行失败' } };
       break;
     }
@@ -103,6 +105,9 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
     }
     case 'tool-result': {
       const { toolName, toolCallId, result, isError, preliminary } = chunk.payload;
+      if (isActivityTool(toolName)) return { ...chunk, payload: {
+        toolName, toolCallId, args: {}, result: projectActivity(result), isError, preliminary,
+      } };
       if (toolName === ragToolName) {
         return { ...chunk, payload: { toolName, toolCallId, isError, preliminary, result: projectAssetSources(result) } };
       }
@@ -129,6 +134,11 @@ export const compactHuoxStream: MastraStreamTransform = () => new TransformStrea
 function projectInvocation(value: unknown) {
   const call = record(value);
   if (!call) return value;
+  if (isActivityTool(call.toolName)) return {
+    toolCallId: call.toolCallId, toolName: call.toolName, state: call.state, args: {}, isError: call.isError,
+    ...(call.result !== undefined && { result: projectActivity(call.result) }),
+    ...(call.state === 'output-error' && { errorText: '统计未完成' }),
+  };
   if (!isDelegationTool(call.toolName)) return { ...call, ...skillLabel(call.toolName, call.args) };
   const { toolCallId, toolName, state, result, isError } = call;
   return { toolCallId, toolName, state, args: {}, isError,
