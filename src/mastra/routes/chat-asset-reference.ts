@@ -9,7 +9,7 @@ import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.
 import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
 import { recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
-import { asksRecordingStatus } from '../tools/recording-status.js';
+import { asksRecordingStatus, recordingToolName } from '../tools/recording-status.js';
 
 const pointersSchema = z.array(attachmentPointerSchema.strip()).min(1).max(9);
 const uuid = z.string().uuid();
@@ -65,19 +65,26 @@ async function inheritedMessage(memory: Memory, threadId: string, userId: string
     if (inquiry || privateInquirySource(message)) inquirySources.add(message.id);
     inquiry = false;
   }
+  const previousUser = history.find(message => message.role === 'user');
+  if (!previousUser) return;
+  const previousQuery = history.slice(0, history.indexOf(previousUser)).some(message =>
+    message.role === 'assistant' && message.content.parts.some(part =>
+      part.type === 'tool-invocation' && part.toolInvocation.toolName === recordingToolName &&
+      part.toolInvocation.state === 'result'));
   for (const message of history) {
     if (message.role !== 'user') continue;
     if (libraryWords.test(userMessageText(message))) break;
+    const continuedRecording = message === previousUser && previousQuery;
     if (historyAttachments(message).length || historyAssetSchema.safeParse(message.content.metadata?.assetReference).success) {
-      return { message, privateInquiry: inquirySources.has(message.id) };
+      return { message, continuedRecording, privateInquiry: inquirySources.has(message.id) };
     }
     const sourceId = uuid.safeParse(message.content.metadata?.materialSourceMessageId);
     if (sourceId.success) {
       const storage = await memory.storage.getStore('memory');
       const [source] = (await storage?.listMessagesById({ messageIds: [sourceId.data] }))?.messages ?? [];
       if (source?.role === 'user' && belongs(source, threadId, userId)) {
-        return { message: source, privateInquiry: inquirySources.has(message.id) || inquirySources.has(source.id)
-          || privateInquirySource(source) };
+        return { message: source, continuedRecording,
+          privateInquiry: inquirySources.has(message.id) || inquirySources.has(source.id) || privateInquirySource(source) };
       }
     }
   }
@@ -152,11 +159,13 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     let pointers: z.infer<typeof historyAttachmentsSchema> = parsedFiles.success ? parsedFiles.data : [];
     let sourceMessage: MastraDBMessage | undefined;
     let privateInquiry = false;
+    let continuedRecording = false;
     if (!explicit && thread) {
       const source = await inheritedMessage(memory, threadId, userId);
       if (!source) return next();
       sourceMessage = source.message;
       privateInquiry = source.privateInquiry;
+      continuedRecording = source.continuedRecording;
       const selected = selectedSpecialist(userText);
       // A new explicit capability does not implicitly select earlier private inquiry material.
       if (privateInquiry && selected && selected !== 'agent-personal-inquiry') return next();
@@ -195,7 +204,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     };
     // A recording may have no readable body yet. Keep the validated pointer
     // in this turn and let the status tool check ownership on Server.
-    if (asset && !pointers.length && !privateInquiry && asksRecordingStatus(userText)) {
+    if (asset && !pointers.length && !privateInquiry && asksRecordingStatus(userText, { continuedRecording })) {
       turn.recording = { contentAssetId: asset.contentAssetId, userId };
       if (explicit) turn.assetReference = asset;
       return chatMaterialTurn.run(turn, next);

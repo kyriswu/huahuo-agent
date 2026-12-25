@@ -90,6 +90,8 @@ describe('Mastra runtime compatibility', () => {
     const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
       'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer' };
     const reads: Request[] = [], requests: ChatRequest[] = [];
+    let preamble = false;
+    let skipTool = false;
     let stage: Record<string, unknown> = { stage: 'transcribing', failedStage: null, retryable: false };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -100,8 +102,8 @@ describe('Mastra runtime compatibility', () => {
       const body = await request.json() as ChatRequest;
       requests.push(body);
       const name = 'getRecordingStatus';
-      if (body.tools?.some(tool => tool.function.name === name)) {
-        return chatResponse(body, { role: 'assistant', tool_calls: [
+      if (!skipTool && body.tools?.some(tool => tool.function.name === name)) {
+        return chatResponse(body, { role: 'assistant', ...(preamble && { content: '我先看一下' }), tool_calls: [
           { id: randomUUID(), type: 'function', function: { name, arguments: '{}' } },
           { id: randomUUID(), type: 'function', function: { name, arguments: '{}' } },
         ] }, 'tool_calls');
@@ -133,7 +135,7 @@ describe('Mastra runtime compatibility', () => {
       stage = { stage: 'outlining', failedStage: null, retryable: false };
       expect(await send('这条录音处理到哪了？')).toContain('转写已经完成，现在在生成纲要');
       stage = { stage: 'failed', failedStage: 'transcription', retryable: true };
-      expect(await send('这条录音能重试吗？', true)).toContain('转写失败了，可以重试');
+      expect(await send('能重试吗？')).toContain('转写失败了，可以重试');
       stage = { stage: 'failed', failedStage: 'transcription', retryable: false };
       expect(await send('这条录音处理进度？', true)).toContain('目前无法重试');
       stage = { stage: 'completed', failedStage: null, retryable: true };
@@ -142,6 +144,28 @@ describe('Mastra runtime compatibility', () => {
       expect(reads).toHaveLength(5);
       const history = await (await storage.getStore('memory'))!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
       expect(JSON.stringify(history)).not.toContain('已经完成了，可以重试');
+
+      stage = { stage: 'transcribing', failedStage: null, retryable: false };
+      preamble = true;
+      const wire = await send('这条录音处理进度？', true);
+      const frames = wire.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)) as ChunkType);
+      expect(frames.filter(frame => frame.type === 'text-delta').map(frame => frame.payload.text).join(''))
+        .toBe('这条录音正在转写，文字还没生成。');
+      expect(reads).toHaveLength(6);
+
+      stage = { stage: 'failed', failedStage: 'transcription', retryable: true };
+      preamble = false;
+      expect(await send('能重试吗？')).toContain('转写失败了，可以重试');
+      expect(reads).toHaveLength(7);
+      expect(await reads.at(-1)?.json()).toEqual({ contentAssetId });
+      expect(await send('不要查询这条录音的处理进度')).not.toContain('getRecordingStatus');
+      expect(await send('能重试吗？')).not.toContain('getRecordingStatus');
+      expect(await send('这个项目进度如何？')).not.toContain('getRecordingStatus');
+      skipTool = true;
+      const skipped = await send('这条录音处理进度？', true);
+      expect(skipped).toContain('暂时查不到');
+      expect(skipped).not.toContain('已经完成了，可以重试');
+      expect(reads).toHaveLength(7);
     } finally { await storage.close(); }
   });
 
@@ -167,15 +191,22 @@ describe('Mastra runtime compatibility', () => {
     const requests: Request[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
-      requests.push(request);
+      requests.push(request.clone());
       return chatResponse(await request.json() as ChatRequest, {role:'assistant', content:'当前附件中资产数量：5'}, 'stop', true);
     }));
     try {
-      const response = await runtime.getAgentById('huox').generate('只在当前附件中统计资产数量，不要访问个人资产库。',
-        { requestContext, memory: { thread, resource: owner } });
-      expect(response.text).toContain('没收到附件');
-      expect(response.text).not.toContain('5');
+      for (const question of ['只在当前附件中统计资产数量，不要访问个人资产库。', '附件有多少条资产？',
+        '这次上传的附件有几条资产？']) {
+        const response = await runtime.getAgentById('huox').generate(question,
+          { requestContext, memory: { thread, resource: owner } });
+        expect(response.text).toContain('没收到附件');
+        expect(response.text).not.toContain('5');
+      }
       expect(requests.every(request => request.url.startsWith('http://127.0.0.1:44116/'))).toBe(true);
+      for (const request of requests) {
+        const body = await request.json() as ChatRequest;
+        expect(body.tools?.map(tool => tool.function.name) ?? []).not.toContain('getAssetActivity');
+      }
       const history = await (await storage.getStore('memory'))!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
       expect(JSON.stringify(history)).not.toContain('资产数量：5');
     } finally { await storage.close(); }
@@ -832,7 +863,7 @@ describe('Mastra runtime compatibility', () => {
         return call(body, [choice], handoff);
       }
       if (choice === 'none') return chatResponse(body, { role: 'assistant', content: '请问要继续哪个任务？' }, 'stop');
-      if (currentText.includes('只在当前附件中统计资产数量')) {
+      if (currentText.includes('只在当前附件中统计资产数量') || currentText.includes('上次的附件有多少条资产')) {
         if (!body.tools?.length) return chatResponse(body, { role: 'assistant', content: '附件中有5项。' }, 'stop');
         if (!currentCalls.length) return call(body, ['readChatMaterials'], handoff);
         expect(JSON.stringify(body)).toContain('FIRST_TRANSCRIPT');
@@ -890,7 +921,13 @@ describe('Mastra runtime compatibility', () => {
       const countThread = randomUUID();
       const count = '只在当前附件中统计资产数量，不要访问个人资产库。';
       expect((await send(countThread, count, user, clip)).wire).toContain('附件中只有一项');
+      expect((await send(countThread, '上次的附件有多少条资产？')).wire).toContain('附件中只有一项');
+      expect((await send(countThread, '附件有多少条资产？')).wire).toContain('没收到附件');
       expect((await send(countThread, count)).wire).toContain('没收到附件');
+      expect((await send(randomUUID(), '这个项目进度如何？')).wire).toContain('普通回答');
+      expect((await send(randomUUID(), '如何查看录音的处理进度？')).wire).toContain('普通回答');
+      expect((await send(randomUUID(), '这次项目的进度怎么样？')).wire).toContain('普通回答');
+      expect((await send(countThread, '本轮的附件里有多少条资产？')).wire).toContain('没收到附件');
       expect((await send(randomUUID(), '写一篇介绍录音转写进度的文章')).wire).toContain('普通回答');
       const automaticStart = parentRequests.length;
       const first = await send(thread, '先上传再分析这段视频的口播', user, clip);

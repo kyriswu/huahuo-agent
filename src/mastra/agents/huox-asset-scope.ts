@@ -1,9 +1,10 @@
-import type { Processor } from '@mastra/core/processors';
+import { REPROCESS_PART_KEY, type Processor } from '@mastra/core/processors';
+import type { ChunkType } from '@mastra/core/stream';
 import type { RequestContext } from '@mastra/core/request-context';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn, hydrateMaterialReads, materialPrompt } from '../chat-attachment-turn.ts';
 import { agentModel } from '../model-config.ts';
-import { activityToolsForStep, isActivityTool, requireActivity } from '../tools/asset-activity.js';
+import { activityToolsForStep, asksAttachmentCount, isActivityTool, requireActivity } from '../tools/asset-activity.js';
 import { asksRecordingStatus, recordingToolName, recordingUnavailable } from '../tools/recording-status.js';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
@@ -13,10 +14,26 @@ const materialAnswers = new WeakMap<RequestContext, { runId: string; answer: str
 export const materialAnswerGuard = {
   id: 'huox-material-answer',
   async processOutputStream({ part, requestContext, state }) {
-    if (part.type !== 'text-delta') return part;
     const recording = chatMaterialTurn.getStore()?.recording;
+    const querying = recording && recording.runId === part.runId;
+    if (querying) {
+      // Hold the fallback until we know whether this step actually called the tool.
+      if (part.type === 'text-delta' && !recording.answer) {
+        state.pending = { ...part, payload: { ...part.payload, text: recordingUnavailable } };
+        return null;
+      }
+      if (part.type === 'step-finish' && state.pending) {
+        const pending = state.pending as ChunkType;
+        delete state.pending;
+        if (!recording.answer && part.payload.stepResult.reason !== 'tool-calls') {
+          state[REPROCESS_PART_KEY] = part;
+          return pending;
+        }
+      }
+    }
+    if (part.type !== 'text-delta') return part;
     const fixed = requestContext && materialAnswers.get(requestContext);
-    const answer = recording?.runId === part.runId ? recording.answer ?? recordingUnavailable
+    const answer = querying ? recording.answer
       : fixed?.runId === part.runId ? fixed.answer : undefined;
     if (!answer) return part;
     if (state.delivered) return null;
@@ -62,14 +79,11 @@ export const huoxAssetScope = {
         }),
       };
     }
-    const attachmentCount = /(?:当前|本次|本轮|这份|这个|这次|上面|刚才的|只在|只看|只用|只统计)\s*附件|附件(?:里|中|内|的)/u.test(text)
-      && /统计|数一数|多少|数量|总数|几[个条份]/u.test(text)
-      && !/如何|怎么统计|怎样统计|举例|测试用例|写一|模拟/u.test(text);
     const hasAttachment = turn
-      ? !(turn.inherited && /(?:当前|本次|本轮|这次)附件/u.test(text)) &&
-        (turn.images.length > 0 || turn.documents.some(document => document.label.startsWith('附件')))
+      ? turn.images.length > 0 || turn.documents.some(document => document.label.startsWith('附件'))
       : user?.content.parts.some(part => part.type === 'file');
-    const missing = attachmentCount && !hasAttachment ? '我这边没收到附件，发过来我再帮你数。'
+    const countTarget = hasAttachment && (!turn?.inherited || /(?:上次|上轮|上一轮|之前|刚才|上面)的?附件/u.test(text));
+    const missing = asksAttachmentCount(text) && !countTarget ? '我这边没收到附件，发过来我再帮你数。'
       : !turn?.privateInquiry && !hasAttachment && asksRecordingStatus(text) ? '请先引用要查询的那条录音，我再帮你看处理进度。' : undefined;
     if (requestContext && runId && !selected && missing) {
       materialAnswers.set(requestContext, { runId, answer: missing });
@@ -147,7 +161,7 @@ export const huoxAssetScope = {
   },
   processLLMRequest({ prompt, activeTools, stepNumber }) {
     const turn = chatMaterialTurn.getStore();
-    if (turn?.inherited && /(?:当前|本次|本轮|这次)附件/u.test(turn.userText) && activeTools?.length === 0) return;
+    if (turn?.inherited && activeTools?.length === 0 && asksAttachmentCount(turn.userText)) return;
     const latestUser = prompt.map(message => message.role).lastIndexOf('user');
     if (latestUser < 0) return;
     // Some OpenAI-compatible providers ignore a named tool choice. Keep the

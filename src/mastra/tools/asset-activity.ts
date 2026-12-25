@@ -21,8 +21,13 @@ const statistics = /多少|几[条份个天次日]|哪[几些][天日]|哪天|�
 const followUp = /其中|接着|再看|再按|只看|上面|刚才|这些|那几天|去掉|排除|周末|工作日|连续|筛选|再算|上一|同一|这段|这几天/iu;
 const excluded = /不要查|别查|不(?:要|用|需要)访问|只(?:看|在|用|统计).{0,8}(?:附件|文件|文档|这份|这篇)|其他(?:人|用户|账号)|别人|测试用例|举个例子|模拟数据|如何统计|怎样统计|怎么统计|今天|今日(?!选题)|昨天以来|上年|过去一年|近一年|半年|[三四五六七八九十]个?月/iu;
 
+export function asksAttachmentCount(text: string) {
+  return /附件/u.test(text) && /统计|数一数|多少|数量|总数|几[个条份]/u.test(text)
+    && !/排除附件|不(?:含|算|包括)附件|如何|怎么统计|怎样统计|举例|测试用例|写一|模拟/u.test(text);
+}
+
 function supportedQuestion(text: string) {
-  if (excluded.test(text)) return false;
+  if (asksAttachmentCount(text) || excluded.test(text)) return false;
   return !Array.from(text.matchAll(/(\d+)\s*(?:个完整自然日|天|日|周|个月)/gu)).some(match =>
     Number(match[1]) * (match[0].endsWith('周') ? 7 : match[0].endsWith('月') ? 31 : 1) > 62);
 }

@@ -53,6 +53,8 @@ it.each([
   expect(ask('帮我写个测试用例，模拟过去7天的录音卡数量。')).toEqual([]);
   expect(ask('如何统计别人账号的资产数量？')).toEqual([]);
   expect(ask('只在当前附件中统计资产数量。')).toEqual([]);
+  expect(ask('附件有多少条资产？')).toEqual([]);
+  expect(ask('我的资产一共有多少条？请排除附件里的内容。')).toEqual(expected);
   expect(ask('我今天新增多少条录音卡资产？')).toEqual([]);
   expect(ask('过去90天我新增多少资产？')).toEqual([]);
   expect(ask('我过去一年新增多少资产？')).toEqual([]);
@@ -144,7 +146,13 @@ it('accepts only a complete and consistent snapshot for the requested window', a
   expect(() => client.read({days:62, offsetDays:1})).toThrow();
 });
 
-it('recovers low-count days when the generated predicate adds an unasked threshold', async () => {
+it.each([
+  ['过去7天哪些天我的录音卡和聊天沉淀都有新增？', [17, 19, 20]],
+  ['过去7天里，哪些天我的录音卡和聊天沉淀都有新增？', [17, 19, 20]],
+  ['过去7天，录音卡和聊天沉淀都有新增的是哪几天？', [17, 19, 20]],
+  ['最近一周，哪些天录音卡和聊天沉淀都有新增？', [17, 19, 20]],
+  ['过去7天哪些天录音卡和聊天沉淀都有新增，且录音卡新增至少3条？', [17]],
+] as const)('checks joint activity against the full snapshot for %s', async (question, expected) => {
   vi.resetModules();
   vi.stubEnv('HUOX_ACTIVITY_ENABLED', 'true');
   vi.stubEnv('HUOX_ACTIVITY_CODE_ENABLED', 'true');
@@ -159,16 +167,14 @@ it('recovers low-count days when the generated predicate adds an unasked thresho
   const requestContext = new RequestContext();
   applyTrustedIdentity(requestContext, identity);
   const list = new MessageList({ threadId: randomUUID(), resourceId: identity.userId });
-  list.add({ id: randomUUID(), role: 'user', content: '过去7天哪些天我的录音卡和聊天沉淀都有新增？' }, 'input');
+  list.add({ id: randomUUID(), role: 'user', content: question }, 'input');
   const messages = list.get.input.db(), runId = randomUUID();
   activityToolsForStep(requestContext, runId, messages[0], []);
   const result = await analyzeAssetActivity.execute!({
     days: 7, code: 'd => d.bySource.recorder_card >= 3 && d.bySource.ai_chat > 0',
   }, { requestContext, agent: { agentId: 'huox', runId, resourceId: identity.userId,
     toolCallId: randomUUID(), messages, getMessages: () => messages, suspend: async () => {} } });
-  expect(result).toMatchObject({ status: 'ok', selected: [
-    { date: '2026-12-17' }, { date: '2026-12-19' }, { date: '2026-12-20' },
-  ] });
+  expect(result).toMatchObject({ status: 'ok', selected: expected.map(day => ({ date: '2026-12-' + day })) });
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
 

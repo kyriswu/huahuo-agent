@@ -75,11 +75,16 @@ export function summarizeActivity({ rows, ...window }: Snapshot) {
 
 export type DailyCount = { date: string } & ReturnType<typeof counts>;
 
-// A model predicate can omit real matches. For this exact conjunction, use
-// the full snapshot. Extra conditions must still go through the date program.
+// Only the two-source condition is deterministic here. Leave any additional
+// filters to the date program, including explicit thresholds and weekdays.
 export function selectJointActivity(daily: DailyCount[], question: string) {
-  const both = /^(?:请|帮我)?(?:过去|最近|近|前)\s*(?:\d+|[一二三四五六七八九十两]+)\s*(?:个完整自然日|天|日)[，,\s]*(?:我)?(?:哪[几些]天|哪天|哪[几些]日)(?:我的?|有)?(?:录音卡和聊天沉淀|聊天沉淀和录音卡)(?:都|同时)有新增[？?。\s]*$/u;
-  if (!both.test(question.trim())) return;
+  const both = /(?:录音卡和聊天沉淀|聊天沉淀和录音卡)(?:都|同时)有新增/u;
+  const dates = /哪[几些]?[天日]/u;
+  if (!both.test(question) || !dates.test(question)) return;
+  const extra = question.replace(both, '').replace(dates, '')
+    .replace(/^(?:请|帮我)?(?:(?:过去|最近|近|前)\s*(?:\d+|[一二三四五六七八九十两]+)\s*(?:个完整自然日|天|日|周)|上周)?/u, '')
+    .replace(/(?:我的?|有|里|的是|[，,？?。\s])/gu, '');
+  if (extra) return;
   return daily.filter(({ bySource }) => bySource.recorder_card > 0 && bySource.ai_chat > 0);
 }
 
