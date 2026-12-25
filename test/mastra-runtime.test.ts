@@ -214,7 +214,8 @@ describe('Mastra runtime compatibility', () => {
   it.each([
     ['getAssetActivity', 'cliproxy'], ['analyzeAssetActivity', 'cliproxy'],
     ['getAssetActivity', 'deepseek'], ['analyzeAssetActivity', 'deepseek'],
-  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider) => {
+    ['analyzeAssetActivity', 'deepseek', '帮我找出过去7天里自由创作和聊天沉淀同时有记录的日期。'],
+  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string) => {
     vi.resetModules();
     const owner = randomUUID();
     const env = {
@@ -241,7 +242,9 @@ describe('Mastra runtime compatibility', () => {
     const reads: Request[] = [];
     const analysis = name === 'analyzeAssetActivity';
     let fail = false;
-    const code = '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.recorder_card>=3 && d.bySource.free_create===0).map(d=>d.date)}';
+    const code = jointQuestion
+      ? '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.free_create>0 && d.bySource.ai_chat>0).map(d=>d.date)}'
+      : '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.recorder_card>=3 && d.bySource.free_create===0).map(d=>d.date)}';
     const args = { days: 7, ...(analysis ? {code} : {}) };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -251,7 +254,10 @@ describe('Mastra runtime compatibility', () => {
         return Response.json({ success: true, traceId: 'activity-test', data: {
           timeZone: 'Asia/Shanghai', asOf: '2026-12-21T03:00:00Z', complete: true,
           fromDate: '2026-12-14', toDateExclusive: '2026-12-21',
-          rows: [{ date: '2026-12-17', assetKind: 'audio', sourceKind: 'recorder_card', count: 5 }],
+          rows: jointQuestion ? [
+            { date: '2026-12-17', assetKind: 'creative', sourceKind: 'free_create', count: 1 },
+            { date: '2026-12-17', assetKind: 'creative', sourceKind: 'ai_chat', count: 2 },
+          ] : [{ date: '2026-12-17', assetKind: 'audio', sourceKind: 'recorder_card', count: 5 }],
         } });
       }
       if (!request.url.startsWith(env.CLIPROXY_BASE_URL) && request.url !== 'https://api.deepseek.com/chat/completions')
@@ -274,7 +280,7 @@ describe('Mastra runtime compatibility', () => {
     try {
       const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
         body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user',
-          content: analysis ? '过去7天哪些天录音卡新增至少3条但没有自由创作？' : '我过去7天新增多少条录音卡资产？' }] }) });
+          content: jointQuestion ?? (analysis ? '过去7天哪些天录音卡新增至少3条但没有自由创作？' : '我过去7天新增多少条录音卡资产？') }] }) });
       const live = await response.text();
       expect(response.status).toBe(200);
       expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual([name]);
@@ -296,7 +302,7 @@ describe('Mastra runtime compatibility', () => {
         expect(value).toContain(name);
         if (analysis) {
           expect(value).toContain('2026-12-17');
-          expect(value).toContain('录音卡 5 条');
+          expect(value).toContain(jointQuestion ? '自由创作 1 条，聊天沉淀 2 条' : '录音卡 5 条');
         } else expect(value).toContain('录音卡 5 条');
         expect(value).not.toContain('PRIVATE_SCRIPT');
         expect(value).not.toContain('external_readDailyCounts');

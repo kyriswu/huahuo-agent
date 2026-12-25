@@ -81,6 +81,15 @@ export const activityOutputGuard = {
     return { ...part, payload: { ...part.payload, text: answer } };
   },
 } satisfies import('@mastra/core/processors').Processor;
+export function isSourceFilter(text: string) {
+  return /录音卡|自由创作|聊天沉淀|首页上传|今日选题|外部世界/u.test(text)
+    && !/文字|音频|图片|文件|链接|类型/u.test(text);
+}
+
+export function asksSourceDates(text: string) {
+  return dateLookup.test(text) && isSourceFilter(text) && /新增|有记录/u.test(text);
+}
+
 export function activityToolsForStep(context: RequestContext | undefined, runId: string | undefined,
   user: MastraDBMessage | undefined, history: readonly MastraDBMessage[]) {
   if (!context || !runId || !user || !allowed(context, user)) return [];
@@ -90,7 +99,7 @@ export function activityToolsForStep(context: RequestContext | undefined, runId:
     message.content.parts.some(part => part.type === 'tool-invocation' &&
       isActivityTool(part.toolInvocation.toolName) && part.toolInvocation.state === 'result' &&
       projectActivity(part.toolInvocation.result).status === 'ok'));
-  if (!continuation && !(eligibility.test(text) && statistics.test(text))) return [];
+  if (!continuation && !asksSourceDates(text) && !(eligibility.test(text) && statistics.test(text))) return [];
   const grant = grants.get(context);
   if (grant?.runId === runId && grant.used) return [];
   if (!grant || grant.runId !== runId)

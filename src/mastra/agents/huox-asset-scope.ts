@@ -4,7 +4,7 @@ import type { RequestContext } from '@mastra/core/request-context';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn, hydrateMaterialReads, materialPrompt } from '../chat-attachment-turn.ts';
 import { agentModel } from '../model-config.ts';
-import { activityToolsForStep, asksAttachmentCount, isActivityTool, requireActivity } from '../tools/asset-activity.js';
+import { activityToolsForStep, asksAttachmentCount, asksSourceDates, isActivityTool, isSourceFilter, requireActivity } from '../tools/asset-activity.js';
 import { asksRecordingStatus, recordingToolName, recordingUnavailable } from '../tools/recording-status.js';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
@@ -116,17 +116,17 @@ export const huoxAssetScope = {
     });
     const dailyAnalysis = /哪[几些]天|哪天|连续|逐日|每天|每日|周末|工作日|哪[几些]日|日期|空白日|筛选|which days/iu.test(text);
     const directCount = /多少|总数|数量|几[条个份]|占比|比例|分布|count|how many/iu.test(text);
-    const activityTarget = stepNumber === 0 && activity.length > 0 && !/解释|分析原因|写|为什么|查证|帮我找|举例|内容|主题|总结|话题/iu.test(text)
+    const search = /帮我找/u.test(text) && !asksSourceDates(text);
+    const activityTarget = stepNumber === 0 && activity.length > 0 && !search
+      && !/解释|分析原因|写|为什么|查证|举例|内容|主题|总结|话题/iu.test(text)
       ? dailyAnalysis ? activity[1] ?? activity[0] : directCount ? activity[0] : undefined
       : undefined;
     const forced = target && !attempted ? target : activityTarget;
     if (activityTarget && names.includes(activityTarget) && requestContext && runId)
       requireActivity(requestContext, runId, activityTarget);
-    const sourceFilter = /录音卡|自由创作|聊天沉淀|首页上传|今日选题|外部世界/u.test(text)
-      && !/文字|音频|图片|文件|链接|类型/u.test(text);
     const activityHint = activityTarget === 'analyzeAssetActivity'
       ? '单日筛选的 code 必须以 d => 开头。有新增用 > 0，没有用 === 0。超过用 >，至少用 >=。' +
-        (sourceFilter
+        (isSourceFilter(text)
           ? '本题按来源筛选，使用 d.bySource。录音卡用 d.bySource.recorder_card，自由创作用 d.bySource.free_create，聊天沉淀用 d.bySource.ai_chat，首页上传用 d.bySource.home_upload。'
           : '按类型看 d.byKind，比较音频与文字只写 d => d.byKind.audio > d.byKind.creative，允许零值。') +
         '去掉周末用 d.weekday > 0 && d.weekday < 6。跨日条件写完整函数体。'
