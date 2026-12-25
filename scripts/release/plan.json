@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261224-chat-message-search",
-  "baseRevision": "5e038e7202964e7ae1ac5d025d769f5c17a458e7",
+  "id": "20261225-huox-asset-activity",
+  "baseRevision": "01b7019fa9645044fcb51ffc28c5bd710891fa4f",
   "services": [
     "agent"
   ],
@@ -22,7 +22,11 @@
       "k8s/base/deployment.yaml",
       "k8s/overlays/test/deployment.yaml"
     ],
-    "changes": []
+    "changes": [
+      { "key": "HUOX_ACTIVITY_ENABLED", "operation": "add", "required": false },
+      { "key": "HUOX_ACTIVITY_CODE_ENABLED", "operation": "add", "required": false },
+      { "key": "HUOX_ACTIVITY_USER_IDS", "operation": "add", "required": false }
+    ]
   },
   "compatibility": {
     "database": true,
