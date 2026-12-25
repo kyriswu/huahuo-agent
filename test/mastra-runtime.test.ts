@@ -70,6 +70,116 @@ afterEach(() => {
 });
 
 describe('Mastra runtime compatibility', () => {
+  it('reads one referenced recording without loading the body or accepting an ID from the model', async () => {
+    vi.resetModules();
+    for (const [key, value] of Object.entries({
+      APP_ENV: 'test', MODEL_PROVIDER: 'cliproxy', CLIPROXY_BASE_URL: 'http://127.0.0.1:44116/v1',
+      CLIPROXY_API_KEY: 'fixture', CLIPROXY_MODEL: 'fixture', MASTRA_MEMORY_GENERATE_TITLE: 'false',
+      HUAHUO_SERVER_BASE_URL: 'http://127.0.0.1:44112', HUOX_ACTIVITY_ENABLED: 'true',
+    })) vi.stubEnv(key, value);
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const { huahuoAuth: auth, huahuoAuthMiddleware: identity } = await import('../src/auth/mastra-auth.js');
+    const { createChatAssetReferenceMiddleware } = await import('../src/mastra/routes/chat-asset-reference.ts');
+    const storage = new InMemoryStore({ id: 'huox-recording' });
+    const runtime = new Mastra({
+      agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false,
+      server: { auth, middleware: [identity, createChatAssetReferenceMiddleware(huoxAgent)] },
+    });
+    const owner = randomUUID(), thread = randomUUID(), contentAssetId = randomUUID();
+    const headers = { 'content-type': 'application/json', 'x-huahuo-user-id': owner,
+      'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer' };
+    const reads: Request[] = [], requests: ChatRequest[] = [];
+    let stage: Record<string, unknown> = { stage: 'transcribing', failedStage: null, retryable: false };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (!request.url.startsWith('http://127.0.0.1:44116/')) {
+        reads.push(request);
+        return Response.json({ success: true, traceId: 'recording-test', data: stage });
+      }
+      const body = await request.json() as ChatRequest;
+      requests.push(body);
+      const name = 'getRecordingStatus';
+      if (body.tools?.some(tool => tool.function.name === name)) {
+        return chatResponse(body, { role: 'assistant', tool_calls: [
+          { id: randomUUID(), type: 'function', function: { name, arguments: '{}' } },
+          { id: randomUUID(), type: 'function', function: { name, arguments: '{}' } },
+        ] }, 'tool_calls');
+      }
+      return chatResponse(body, { role: 'assistant', content: '已经完成了，可以重试。' }, 'stop', true);
+    }));
+    const api = await createHonoServer(runtime);
+    const send = async (text: string, reference = false, threadId = thread) => {
+      const runId = randomUUID();
+      const response = await api.request('/api/agents/huox/stream', {
+        method: 'POST', headers, body: JSON.stringify({ runId, memory: { thread: threadId }, messages: [{
+          id: runId, role: 'user', content: text, ...(reference && { metadata: { assetReference: { contentAssetId } } }),
+        }] }),
+      });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    try {
+      const first = await send('这条怎么还没出文字？', true);
+      expect(first).toContain('正在转写');
+      expect(first).not.toContain('可以重试');
+      expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual(['getRecordingStatus']);
+      expect(requests[0]?.tool_choice).toMatchObject({type: 'function', function: {name: 'getRecordingStatus'}});
+      expect(JSON.stringify(requests)).not.toContain(contentAssetId);
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.url).toBe('http://127.0.0.1:44112/internal/v1/content-assets/recording-status');
+      expect(reads[0]?.headers.get('x-huahuo-user-id')).toBe(owner);
+      expect(await reads[0]?.json()).toEqual({contentAssetId});
+      stage = { stage: 'outlining', failedStage: null, retryable: false };
+      expect(await send('这条录音处理到哪了？')).toContain('转写已经完成，现在在生成纲要');
+      stage = { stage: 'failed', failedStage: 'transcription', retryable: true };
+      expect(await send('这条录音能重试吗？', true)).toContain('转写失败了，可以重试');
+      stage = { stage: 'failed', failedStage: 'transcription', retryable: false };
+      expect(await send('这条录音处理进度？', true)).toContain('目前无法重试');
+      stage = { stage: 'completed', failedStage: null, retryable: true };
+      expect(await send('这条录音处理进度？', true)).toContain('暂时查不到');
+      expect(await send('这条录音处理进度？', false, randomUUID())).toContain('请先引用');
+      expect(reads).toHaveLength(5);
+      const history = await (await storage.getStore('memory'))!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
+      expect(JSON.stringify(history)).not.toContain('已经完成了，可以重试');
+    } finally { await storage.close(); }
+  });
+
+  it('asks for the missing attachment even when the model invents a count', async () => {
+    vi.resetModules();
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_API_KEY', 'fixture');
+    vi.stubEnv('CLIPROXY_MODEL', 'fixture');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    vi.stubEnv('HUOX_ACTIVITY_ENABLED', 'true');
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const storage = new InMemoryStore({ id: 'missing-attachment' });
+    const runtime = new Mastra({ agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
+    const owner = randomUUID(), thread = randomUUID();
+    const requestContext = new RequestContext();
+    applyTrustedIdentity(requestContext, readTrustedIdentity({
+      'x-huahuo-user-id': owner, 'x-huahuo-session-id': randomUUID(),
+      'x-huahuo-auth-method': 'bearer', 'x-trace-id': 'missing-attachment',
+    }));
+    const requests: Request[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      requests.push(request);
+      return chatResponse(await request.json() as ChatRequest, {role:'assistant', content:'当前附件中资产数量：5'}, 'stop', true);
+    }));
+    try {
+      const response = await runtime.getAgentById('huox').generate('只在当前附件中统计资产数量，不要访问个人资产库。',
+        { requestContext, memory: { thread, resource: owner } });
+      expect(response.text).toContain('没收到附件');
+      expect(response.text).not.toContain('5');
+      expect(requests.every(request => request.url.startsWith('http://127.0.0.1:44116/'))).toBe(true);
+      const history = await (await storage.getStore('memory'))!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
+      expect(JSON.stringify(history)).not.toContain('资产数量：5');
+    } finally { await storage.close(); }
+  });
   it.each([
     ['getAssetActivity', 'cliproxy'], ['analyzeAssetActivity', 'cliproxy'],
     ['getAssetActivity', 'deepseek'], ['analyzeAssetActivity', 'deepseek'],
@@ -722,6 +832,12 @@ describe('Mastra runtime compatibility', () => {
         return call(body, [choice], handoff);
       }
       if (choice === 'none') return chatResponse(body, { role: 'assistant', content: '请问要继续哪个任务？' }, 'stop');
+      if (currentText.includes('只在当前附件中统计资产数量')) {
+        if (!body.tools?.length) return chatResponse(body, { role: 'assistant', content: '附件中有5项。' }, 'stop');
+        if (!currentCalls.length) return call(body, ['readChatMaterials'], handoff);
+        expect(JSON.stringify(body)).toContain('FIRST_TRANSCRIPT');
+        return chatResponse(body, { role: 'assistant', content: '附件中只有一项。' }, 'stop');
+      }
       if (currentText.includes('请按附件回答') && !currentCalls.some(item => item.function.name === 'readChatMaterials')) {
         return call(body, ['readChatMaterials'], handoff);
       }
@@ -771,6 +887,11 @@ describe('Mastra runtime compatibility', () => {
       }
 
       const thread = randomUUID();
+      const countThread = randomUUID();
+      const count = '只在当前附件中统计资产数量，不要访问个人资产库。';
+      expect((await send(countThread, count, user, clip)).wire).toContain('附件中只有一项');
+      expect((await send(countThread, count)).wire).toContain('没收到附件');
+      expect((await send(randomUUID(), '写一篇介绍录音转写进度的文章')).wire).toContain('普通回答');
       const automaticStart = parentRequests.length;
       const first = await send(thread, '先上传再分析这段视频的口播', user, clip);
       expect(first.delegated).toEqual(['agent-video-analysis']);

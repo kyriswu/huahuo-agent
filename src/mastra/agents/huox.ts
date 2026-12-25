@@ -10,8 +10,9 @@ import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
 import { huahuoRagQueryTool } from '../tools/huahuo-rag-query-tool.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
+import { getRecordingStatus } from '../tools/recording-status.js';
 import { getAssetActivity, analyzeAssetActivity, activityOutputGuard } from '../tools/asset-activity.js';
-import { huoxAssetScope } from './huox-asset-scope.ts';
+import { huoxAssetScope, materialAnswerGuard } from './huox-asset-scope.ts';
 import { onlineSearch, urlFetch } from '../tools/mcp/index.ts';
 import { HuoxMemory } from '../memory/huox-memory.ts';
 import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
@@ -53,7 +54,7 @@ export const huoxAgent = new LifecycleAgent({
       maxSteps: 20,
       experimentalTransform: compactHuoxStream,
       inputProcessors: [timing.processor, ...huoxInputProcessors, delivery.inputProcessor],
-      outputProcessors: [...(mastraConfig.activityEnabled ? [activityOutputGuard] : []),
+      outputProcessors: [materialAnswerGuard, ...(mastraConfig.activityEnabled ? [activityOutputGuard] : []),
         delivery.processor, timing.processor, telemetryProcessor],
       delegation: {
         hookErrorStrategy: 'throw',
@@ -134,6 +135,7 @@ export const huoxAgent = new LifecycleAgent({
     ...(mastraConfig.activityEnabled && mastraConfig.activityCodeEnabled && { analyzeAssetActivity }),
     huahuoRagQueryTool,
     readChatMaterials,
+    getRecordingStatus,
     onlineSearch,
     urlFetch,
   },

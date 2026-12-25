@@ -144,6 +144,34 @@ it('accepts only a complete and consistent snapshot for the requested window', a
   expect(() => client.read({days:62, offsetDays:1})).toThrow();
 });
 
+it('recovers low-count days when the generated predicate adds an unasked threshold', async () => {
+  vi.resetModules();
+  vi.stubEnv('HUOX_ACTIVITY_ENABLED', 'true');
+  vi.stubEnv('HUOX_ACTIVITY_CODE_ENABLED', 'true');
+  vi.stubEnv('HUOX_ACTIVITY_USER_IDS', identity.userId);
+  vi.stubEnv('HUAHUO_SERVER_BASE_URL', 'http://server.test');
+  const { analyzeAssetActivity, activityToolsForStep } = await import('../src/mastra/tools/asset-activity.js');
+  const rows = [...snapshot.rows,
+    { date: '2026-12-19', assetKind: 'audio', sourceKind: 'recorder_card', count: 2 },
+    ...[16, 19, 20].map(day => ({ date: '2026-12-' + day, assetKind: 'creative', sourceKind: 'ai_chat', count: 1 }))];
+  const fetchImpl = vi.fn(async () => Response.json({ success: true, traceId: 'test-activity', data: { ...snapshot, rows } }));
+  vi.stubGlobal('fetch', fetchImpl);
+  const requestContext = new RequestContext();
+  applyTrustedIdentity(requestContext, identity);
+  const list = new MessageList({ threadId: randomUUID(), resourceId: identity.userId });
+  list.add({ id: randomUUID(), role: 'user', content: '过去7天哪些天我的录音卡和聊天沉淀都有新增？' }, 'input');
+  const messages = list.get.input.db(), runId = randomUUID();
+  activityToolsForStep(requestContext, runId, messages[0], []);
+  const result = await analyzeAssetActivity.execute!({
+    days: 7, code: 'd => d.bySource.recorder_card >= 3 && d.bySource.ai_chat > 0',
+  }, { requestContext, agent: { agentId: 'huox', runId, resourceId: identity.userId,
+    toolCallId: randomUUID(), messages, getMessages: () => messages, suspend: async () => {} } });
+  expect(result).toMatchObject({ status: 'ok', selected: [
+    { date: '2026-12-17' }, { date: '2026-12-19' }, { date: '2026-12-20' },
+  ] });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
 it('checks explicit thresholds and consecutive days against the verified counts', () => {
   const { daily } = summarizeActivity(snapshot);
   const dates = (text: string) => refineSelection(daily, text).map(row => row.date);

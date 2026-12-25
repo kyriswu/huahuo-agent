@@ -9,6 +9,7 @@ import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.
 import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
 import { recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
+import { asksRecordingStatus } from '../tools/recording-status.js';
 
 const pointersSchema = z.array(attachmentPointerSchema.strip()).min(1).max(9);
 const uuid = z.string().uuid();
@@ -192,6 +193,13 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
       privateInquiry,
       documents: [], images: [],
     };
+    // A recording may have no readable body yet. Keep the validated pointer
+    // in this turn and let the status tool check ownership on Server.
+    if (asset && !pointers.length && !privateInquiry && asksRecordingStatus(userText)) {
+      turn.recording = { contentAssetId: asset.contentAssetId, userId };
+      if (explicit) turn.assetReference = asset;
+      return chatMaterialTurn.run(turn, next);
+    }
     try {
       if (asset) {
         const { contentAssetId, documentVersion, partRevisionId } = asset;

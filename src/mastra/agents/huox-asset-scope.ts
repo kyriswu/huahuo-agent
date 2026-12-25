@@ -1,10 +1,29 @@
 import type { Processor } from '@mastra/core/processors';
+import type { RequestContext } from '@mastra/core/request-context';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn, hydrateMaterialReads, materialPrompt } from '../chat-attachment-turn.ts';
 import { agentModel } from '../model-config.ts';
 import { activityToolsForStep, isActivityTool, requireActivity } from '../tools/asset-activity.js';
+import { asksRecordingStatus, recordingToolName, recordingUnavailable } from '../tools/recording-status.js';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
+
+const materialAnswers = new WeakMap<RequestContext, { runId: string; answer: string }>();
+
+export const materialAnswerGuard = {
+  id: 'huox-material-answer',
+  async processOutputStream({ part, requestContext, state }) {
+    if (part.type !== 'text-delta') return part;
+    const recording = chatMaterialTurn.getStore()?.recording;
+    const fixed = requestContext && materialAnswers.get(requestContext);
+    const answer = recording?.runId === part.runId ? recording.answer ?? recordingUnavailable
+      : fixed?.runId === part.runId ? fixed.answer : undefined;
+    if (!answer) return part;
+    if (state.delivered) return null;
+    state.delivered = true;
+    return { ...part, payload: { ...part.payload, text: answer } };
+  },
+} satisfies Processor;
 
 export const huoxAssetScope = {
   id: 'huox-asset-scope',
@@ -29,6 +48,34 @@ export const huoxAssetScope = {
     const user = messageList.get.input.db().filter(message => message.role === 'user').at(-1);
     const text = turn?.userText ?? (user ? userMessageText(user) : '');
     const selected = selectedSpecialist(text);
+    const recording = turn?.recording;
+    if (recording && runId && requestContext) {
+      if (stepNumber === 0) recording.runId = runId;
+      const first = stepNumber === 0 && recording.runId === runId;
+      return {
+        activeTools: first ? [recordingToolName] : [],
+        toolChoice: first ? { type: 'tool' as const, toolName: recordingToolName } : 'none' as const,
+        systemMessages: [...systemMessages, { role: 'system' as const, content: first
+          ? '先调用 getRecordingStatus，参数为空对象。' : '只复述工具返回的答复。' }],
+        ...(agentModel.startsWith('deepseek/') && {
+          providerOptions: { ...providerOptions, deepseek: { ...providerOptions?.deepseek, thinking: { type: 'disabled' } } },
+        }),
+      };
+    }
+    const attachmentCount = /(?:当前|本次|本轮|这份|这个|这次|上面|刚才的|只在|只看|只用|只统计)\s*附件|附件(?:里|中|内|的)/u.test(text)
+      && /统计|数一数|多少|数量|总数|几[个条份]/u.test(text)
+      && !/如何|怎么统计|怎样统计|举例|测试用例|写一|模拟/u.test(text);
+    const hasAttachment = turn
+      ? !(turn.inherited && /(?:当前|本次|本轮|这次)附件/u.test(text)) &&
+        (turn.images.length > 0 || turn.documents.some(document => document.label.startsWith('附件')))
+      : user?.content.parts.some(part => part.type === 'file');
+    const missing = attachmentCount && !hasAttachment ? '我这边没收到附件，发过来我再帮你数。'
+      : !turn?.privateInquiry && !hasAttachment && asksRecordingStatus(text) ? '请先引用要查询的那条录音，我再帮你看处理进度。' : undefined;
+    if (requestContext && runId && !selected && missing) {
+      materialAnswers.set(requestContext, { runId, answer: missing });
+      return { activeTools: [], toolChoice: 'none' as const,
+        systemMessages: [...systemMessages, { role: 'system' as const, content: missing }] };
+    }
     const history = messageList.get.remembered.db();
     const previousTurn = recentDelegationTurn(history);
     const previous = previousTurn.writer ? [previousTurn.writer] : [...previousTurn.calls.keys()];
@@ -47,6 +94,7 @@ export const huoxAssetScope = {
     const activity = !turn && !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
       ? activityToolsForStep(requestContext, runId, user, history) : [];
     const names = available.filter(name => {
+      if (name === recordingToolName) return false;
       if (isActivityTool(name)) return activity.some(allowed => allowed === name);
       if (name === materialToolName) return !!turn?.documents.length;
       if (isSpecialistTool(name)) return !ambiguous && (!target || (!attempted && name === target));
@@ -99,11 +147,13 @@ export const huoxAssetScope = {
   },
   processLLMRequest({ prompt, activeTools, stepNumber }) {
     const turn = chatMaterialTurn.getStore();
+    if (turn?.inherited && /(?:当前|本次|本轮|这次)附件/u.test(turn.userText) && activeTools?.length === 0) return;
     const latestUser = prompt.map(message => message.role).lastIndexOf('user');
     if (latestUser < 0) return;
     // Some OpenAI-compatible providers ignore a named tool choice. Keep the
     // instruction next to the question, only in the first provider request.
-    if (!turn && stepNumber === 0 && activeTools?.length === 1 && isActivityTool(activeTools[0])) {
+    if (stepNumber === 0 && activeTools?.length === 1 &&
+      (turn?.recording ? activeTools[0] === recordingToolName : !turn && isActivityTool(activeTools[0]))) {
       const tool = activeTools[0];
       return { prompt: prompt.map((message, index) => index === latestUser && message.role === 'user'
         ? { ...message, content: [...message.content, {
@@ -112,7 +162,7 @@ export const huoxAssetScope = {
         }] }
         : message) };
     }
-    if (!turn) return;
+    if (!turn || turn.recording) return;
     const hint = '本轮可用材料\n' + materialPrompt(turn.documents, turn.images)
       + (turn.privateInquiry ? '个人课题探索材料仅供原任务续谈，不得转交其他任务。' : '');
     const enriched = prompt.map((message, index) => index === latestUser && message.role === 'user'

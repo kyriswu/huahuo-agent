@@ -4,7 +4,7 @@ import type { MastraDBMessage } from '@mastra/core/agent';
 import { z } from 'zod';
 import { getTrustedIdentity } from '../../auth/mastra-auth.js';
 import { ActivityClient } from '../../server/asset-activity-client.js';
-import { activityWindow, refineSelection, summarizeActivity, type ActivityWindow } from '../../application/asset-activity.js';
+import { activityWindow, refineSelection, selectJointActivity, summarizeActivity, type ActivityWindow } from '../../application/asset-activity.js';
 import { mastraConfig } from '../config.js';
 import { chatMaterialTurn } from '../chat-attachment-turn.js';
 import { selectedSpecialist, userMessageText } from '../agents/huox-routing.js';
@@ -228,7 +228,8 @@ export const analyzeAssetActivity = createTool({
     if (!mastraConfig.activityCodeEnabled) return unavailable;
     const result = await read('analyzeAssetActivity', input, context);
     if (!result) return unavailable;
-    const dates = await analyzeDates(result.daily, code, context.abortSignal);
+    const dates = selectJointActivity(result.daily, result.question)
+      ?? await analyzeDates(result.daily, code, context.abortSignal);
     if (!dates) return { status: 'partial' as const, summary: result.summary };
     const selected = refineSelection(dates, result.question);
     if (result.grant.required && dateLookup.test(result.question))
