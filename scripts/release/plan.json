@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261225-huox-asset-activity",
-  "baseRevision": "01b7019fa9645044fcb51ffc28c5bd710891fa4f",
+  "id": "20261225-huox-activity-date-lookup",
+  "baseRevision": "cad557bb378cf991faabc29feb816763741e7499",
   "services": [
     "agent"
   ],
@@ -22,11 +22,7 @@
       "k8s/base/deployment.yaml",
       "k8s/overlays/test/deployment.yaml"
     ],
-    "changes": [
-      { "key": "HUOX_ACTIVITY_ENABLED", "operation": "add", "required": false },
-      { "key": "HUOX_ACTIVITY_CODE_ENABLED", "operation": "add", "required": false },
-      { "key": "HUOX_ACTIVITY_USER_IDS", "operation": "add", "required": false }
-    ]
+    "changes": []
   },
   "compatibility": {
     "database": true,
