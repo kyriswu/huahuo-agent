@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261225-huox-activity-date-lookup",
-  "baseRevision": "cad557bb378cf991faabc29feb816763741e7499",
+  "id": "20261226-huox-retrieval-relevance",
+  "baseRevision": "c3ad04199dceaa49ea7890f87570559a22f3613e",
   "services": [
     "agent"
   ],
