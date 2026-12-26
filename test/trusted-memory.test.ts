@@ -41,7 +41,7 @@ describe('native Mastra ownership with gateway identity', () => {
       const context = await authenticate(mastra, alice);
       await expect(GET_THREAD_BY_ID_ROUTE.handler({ ...context, threadId: `thread-${alice}` })).resolves.toMatchObject({ resourceId: alice });
       await expect(GET_THREAD_BY_ID_ROUTE.handler({ ...context, threadId: `thread-${bob}`, resourceId: bob })).rejects.toMatchObject({ status: 403 });
-      const listed = await LIST_THREADS_ROUTE.handler({ ...context, resourceId: bob });
+      const listed = await LIST_THREADS_ROUTE.handler({ ...context, resourceId: bob, page: 0, perPage: 100 });
       expect(listed.threads.map(thread => thread.resourceId)).toEqual([alice]);
     } finally { await mastra.shutdown(); }
   });

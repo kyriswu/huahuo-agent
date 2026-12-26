@@ -4,10 +4,19 @@ import { PostgresStore } from '@mastra/pg';
 
 import { weatherAgent } from './agents/weather-agent.ts';
 import { huoxAgent } from './agents/huox.ts';
+import { deepPositioningAgent } from './agents/deep-positioning.ts';
+import { creativeAgents } from './agents/creative-agents.ts';
 import { mastraConfig } from './config.ts';
 import { chatgptOpenAIGateway } from './gateways/chatgpt-openai-gateway.ts';
 import { weatherWorkflow } from './workflows/weather-workflow.ts';
 import { createAiTemplateRoute } from './routes/ai-templates.ts';
+import { createAssetGraphRoute } from './routes/asset-graph.ts';
+import { createChatAssetReferenceMiddleware } from './routes/chat-asset-reference.ts';
+import { huoxPresentationMiddleware } from './routes/huox-presentation.ts';
+import { huoxConversationMiddleware } from './huox-conversation-record.ts';
+import { chatAttachmentMiddleware } from './routes/chat-attachments.ts';
+import { createChatAgentTurnMiddleware } from './routes/chat-agent-turns.ts';
+import { createImageInterpretationRoute } from './routes/image-interpretations.ts';
 import { huahuoRagQueryTool } from './tools/huahuo-rag-query-tool.ts';
 import { weatherTool } from './tools/weather-tool.ts';
 import { deepseekWebTools } from './tools/mcp/index.ts';
@@ -18,6 +27,7 @@ import { createStudioPrefixMiddleware } from '../studio/public-prefix.ts';
 import {traceMiddleware} from '../request-trace.js';
 import {logger} from '../logging.js';
 import {createAgentObservability} from '../observability/mastra.js';
+import { createPodControlMiddleware, createPodMiddleware, podLifecycle } from './pod-lifecycle.js';
 
 function createPostgresStorage() {
   const password = process.env.MASTRA_POSTGRES_PASSWORD?.trim();
@@ -60,10 +70,15 @@ export const mastra = new Mastra({
     studioBase: agentPublicPath(),
     mcp: { enabled: false },
     auth: huahuoAuth,
-    apiRoutes: [...studioGateway.routes, createAiTemplateRoute()],
-    middleware: [createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production'), traceMiddleware, studioGateway.middleware, huahuoAuthMiddleware],
+    drainTimeout: 5_000,
+    apiRoutes: [...studioGateway.routes, createAiTemplateRoute(), createImageInterpretationRoute(), createAssetGraphRoute()],
+    middleware: [createPodControlMiddleware(podLifecycle, mastraConfig.podDrainTimeoutMs),
+      createStudioPrefixMiddleware(agentPublicPath(), process.env.APP_ENV !== 'production',
+      [...Object.values(creativeAgents), deepPositioningAgent]), traceMiddleware,
+      studioGateway.middleware, huahuoAuthMiddleware, createPodMiddleware(), huoxPresentationMiddleware,
+      createChatAgentTurnMiddleware(huoxAgent),huoxConversationMiddleware,chatAttachmentMiddleware,createChatAssetReferenceMiddleware(huoxAgent)],
   },
-  agents: { huoxAgent, weatherAgent },
+  agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
   tools: { huahuoRagQueryTool, weatherTool, ...deepseekWebTools },
   gateways: { chatgptOpenAI: chatgptOpenAIGateway },
   workflows: { weatherWorkflow },

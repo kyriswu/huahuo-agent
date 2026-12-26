@@ -96,13 +96,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('HuoX language style skill and resource memory', () => {
+describe('1201 language style skill and resource memory', () => {
   it('preserves the source learning and expression methods and resolves all bundled links', async () => {
     vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Language-style package checks cannot access the network'); }));
-    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
-    expect((await huoxAgent.listSkills()).map(skill => skill.name)).toContain(skillName);
-    const skill = await huoxAgent.getSkill(skillName);
-    if (!skill) throw new Error('The language style skill must be registered on HuoX');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const styleAgent = creativeAgents['language-style'];
+    expect((await styleAgent.listSkills()).map(skill => skill.name)).toContain(skillName);
+    const skill = await styleAgent.getSkill(skillName);
+    if (!skill) throw new Error('The language style skill must be registered on the style agent');
     const root = resolve(skill.path);
     const main = await readFile(join(root, 'SKILL.md'), 'utf8');
     expect(validateSkillContent({ content: main, directoryName: basename(root) }).valid).toBe(true);
@@ -116,8 +117,8 @@ describe('HuoX language style skill and resource memory', () => {
     // Host-specific read/save paragraphs are intentionally excluded. Preserved text is
     // not evidence that a real model learns the author's language or respects consent.
     for (const [path, start, end, digest] of [
-      ['learning.md', '## 材料及范围', '## 冲突与已有资料', '3156560f0c509a9abfd24d1e5912a143a7055e93e9bddd9372dd6fc3595740d3'],
-      ['application.md', '## 起稿与内容职责', '默认交付用户要求的稿件', 'c50fb269e19385f18faecf6cf4d841962c6a6ba6031fb3d82a06c621dea0c5d1'],
+      ['learning.md', '## 材料及范围', '## 冲突与已有资料', '56eec199db889e8bb95a7081be27d94fe3e081c2e4fd42ae611c14dab9c00d6e'],
+      ['application.md', '## 起稿与内容职责', '默认交付用户要求的稿件', 'b7d0acd965b72d5a21cc7ac2b115484480f1214b083094d02c33b39d54ded59b'],
     ]) {
       const content = await readFile(join(root, 'references', path), 'utf8');
       const startIndex = content.indexOf(start);
@@ -149,8 +150,8 @@ describe('HuoX language style skill and resource memory', () => {
   });
 
   it('validates source provenance and keeps candidate observations out of the active writing profile', async () => {
-    const { languageStyleSourceSchema, languageStyleProfileSchema } = await import('../src/mastra/memory/language-style-schema.ts');
-    const { huoxWorkingMemorySchema } = await import('../src/mastra/memory/positioning-schema.ts');
+    const { languageStyleSourceSchema, languageStyleProfileSchema, huoxWorkingMemorySchema } =
+      await import('../src/mastra/memory/language-style-schema.ts');
     const source = {
       sourceId: 'style-source-1', scope: '公众口播', sourceNote: '用户明确授权的表达学习材料',
       lineage: 'same-original-draft', originalText: '先弄明白它是怎么运转的。',
@@ -192,7 +193,7 @@ describe('HuoX language style skill and resource memory', () => {
     // claim, explicit consent, automatic source hashing or independent sample counts.
   });
 
-  it('loads the native skill and merges style fields without losing positioning or crossing resources', async () => {
+  it('updates style without injecting or deleting legacy positioning data', async () => {
     vi.stubEnv('APP_ENV', 'test');
     vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
     vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44115/v1');
@@ -204,8 +205,7 @@ describe('HuoX language style skill and resource memory', () => {
     const calls: ModelToolCall[] = [];
     // Only model responses are scripted. Actual native skill discovery, reads,
     // schema validation, fallback merging and resource memory injection run below.
-    // This does not prove autonomous style learning, creative quality, authorization
-    // decisions, selective context loading or PostgreSQL cross-process concurrency.
+    // Scripted responses do not assess autonomous style learning or editorial quality.
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url !== 'http://127.0.0.1:44115/v1/chat/completions') {
@@ -215,13 +215,14 @@ describe('HuoX language style skill and resource memory', () => {
       requests.push(body);
       return completion(body, calls.shift(), requests.length);
     }));
-    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const styleAgent = creativeAgents['language-style'];
     const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
-    const { huoxWorkingMemorySchema } = await import('../src/mastra/memory/positioning-schema.ts');
+    const { huoxWorkingMemorySchema } = await import('../src/mastra/memory/language-style-schema.ts');
     const storage = new InMemoryStore({ id: 'language-style-isolated' });
-    const mastra = new Mastra({ agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
+    const mastra = new Mastra({ agents: { styleAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
     try {
-      const memory = await huoxAgent.getMemory();
+      const memory = await styleAgent.getMemory();
       const store = await storage.getStore('memory');
       if (!memory || !store) throw new Error('The isolated native memory store is required');
       const resourceId = 'language-style-alice';
@@ -246,9 +247,12 @@ describe('HuoX language style skill and resource memory', () => {
         ...rule, id: 'alice-candidate-3', status: 'candidate', expression: '可能偏好先说结果再解释过程。',
         reason: '只有一次观察，暂不作为有效规则。',
       };
-      const seed = {
+      const progress = 'ALICE_LEGACY_PROGRESS_5e71：还没选定核心受众。';
+      const legacyPositioning = {
         positioningReport: { coreAudience: positioning },
-        positioningConsultation: { mode: 'deep', currentSubjectId: 'audience_facts' },
+        positioningConsultation: { mode: 'deep', currentSubjectId: 'audience_facts', resumePoint: progress },
+      };
+      const seed = {
         languageStyleProfile: {
           authorAndScope: '当前用户，面向新手的公众口播。',
           languageWorld: {
@@ -266,8 +270,10 @@ describe('HuoX language style skill and resource memory', () => {
         },
       };
       expect(huoxWorkingMemorySchema.safeParse(seed).success).toBe(true);
+      const parsed = huoxWorkingMemorySchema.safeParse({ ...seed, ...legacyPositioning });
+      if (parsed.success) expect(parsed.data).toEqual(seed);
       await memory.createThread({ threadId, resourceId });
-      await memory.updateWorkingMemory({ threadId, resourceId, workingMemory: JSON.stringify(seed) });
+      await store.updateResource({ resourceId, workingMemory: JSON.stringify({ ...seed, ...legacyPositioning }) });
       const readResource = async () => JSON.parse((await store.getResourceById({ resourceId }))!.workingMemory!);
       const revisedRule = { ...rule, expression: 'ALICE_ACTIVE_STYLE_9aa3：优先用具体动作讲清怎么运转。' };
       const inactiveRule = { ...retiredRule, status: 'inactive', reason: '用户明确停用这条观察，保留原依据。' };
@@ -281,7 +287,7 @@ describe('HuoX language style skill and resource memory', () => {
           languageStyleLearning: { sources: [source], observations: [candidate, inactiveRule] },
         } } },
       );
-      await huoxAgent.generate('请学习这次表达更正并保存。停用旧的避用观察，保留未决候选和原来源。', {
+      await styleAgent.generate('请学习这次表达更正并保存。停用旧的避用观察，保留未决候选和原来源。', {
         requestContext: userContext(resourceId), memory: { thread: threadId, resource: resourceId },
         maxSteps: 7, modelSettings: { maxRetries: 0 },
       });
@@ -293,8 +299,7 @@ describe('HuoX language style skill and resource memory', () => {
       expect(messageText(requests[1])).toContain(`[${skillName}]`);
       expect(messageText(requests[4])).toContain('同一原稿的反复修改使用同一 lineage');
       const saved = await readResource();
-      expect(saved.positioningReport).toEqual(seed.positioningReport);
-      expect(saved.positioningConsultation).toEqual(seed.positioningConsultation);
+      expect(saved).toMatchObject(legacyPositioning);
       // Arrays are complete replacements, not automatic append/deduplication lists.
       expect(saved.languageStyleProfile.activePreferences).toEqual([revisedRule]);
       expect(saved.languageStyleProfile.languageWorld).toEqual(seed.languageStyleProfile.languageWorld);
@@ -307,7 +312,7 @@ describe('HuoX language style skill and resource memory', () => {
       calls.push({ name: 'updateWorkingMemory', input: { memory: {
         languageStyleProfile: { languageWorld: { goals: [{ content: '希望解释简洁但不省略必要条件。', sourceIds: [sourceId] }] } },
       } } });
-      await huoxAgent.generate('只更新我刚明确的表达目标，其他风格与定位保持原样。', {
+      await styleAgent.generate('只更新我刚明确的表达目标，其他风格与定位保持原样。', {
         requestContext: userContext(resourceId), memory: { thread: threadId, resource: resourceId },
         maxSteps: 3, modelSettings: { maxRetries: 0 },
       });
@@ -316,7 +321,7 @@ describe('HuoX language style skill and resource memory', () => {
         .toEqual(seed.languageStyleProfile.languageWorld.knownBackground);
       expect(partial.languageStyleProfile.activePreferences).toEqual([revisedRule]);
       expect(partial.languageStyleLearning).toEqual(saved.languageStyleLearning);
-      expect(partial.positioningReport).toEqual(seed.positioningReport);
+      expect(partial).toMatchObject(legacyPositioning);
 
       // The model tool must apply the source's conditional validation too, not just
       // advertise the JSON shape. Missing correction-before material cannot replace
@@ -324,14 +329,14 @@ describe('HuoX language style skill and resource memory', () => {
       calls.push({ name: 'updateWorkingMemory', input: { memory: {
         languageStyleLearning: { sources: [{ ...source, beforeText: undefined }] },
       } } });
-      await huoxAgent.generate('模拟一次缺少修改前文的来源写入，校验失败后保留已有证据。', {
+      await styleAgent.generate('模拟一次缺少修改前文的来源写入，校验失败后保留已有证据。', {
         requestContext: userContext(resourceId), memory: { thread: threadId, resource: resourceId },
         maxSteps: 3, modelSettings: { maxRetries: 0 },
       });
       expect(calls).toHaveLength(0);
       expect(await readResource()).toEqual(partial);
 
-      await huoxAgent.generate('新对话，请按我现有的表达偏好写。', {
+      await styleAgent.generate('新对话，请按我现有的表达偏好写。', {
         requestContext: userContext(resourceId), memory: { thread: 'language-style-alice-two', resource: resourceId },
         maxSteps: 1, modelSettings: { maxRetries: 0 },
       });
@@ -341,16 +346,19 @@ describe('HuoX language style skill and resource memory', () => {
       // Their separate purposes are model instructions, not physical access isolation.
       expect(messageText(requests.at(-1)!)).toContain(sourceMarker);
 
-      await huoxAgent.generate('另一位用户，请查看我的风格。', {
+      await styleAgent.generate('另一位用户，请查看我的风格。', {
         requestContext: userContext('language-style-bob'),
         memory: { thread: 'language-style-bob-one', resource: 'language-style-bob' },
         maxSteps: 1, modelSettings: { maxRetries: 0 },
       });
       expect(messageText(requests.at(-1)!)).not.toContain(revisedRule.expression);
       expect(messageText(requests.at(-1)!)).not.toContain(sourceMarker);
-      expect(messageText(requests.at(-1)!)).not.toContain(positioning);
       expect(await store.getResourceById({ resourceId: 'language-style-bob' })).toBeNull();
       expect(await readResource()).toEqual(partial);
+      for (const request of requests) {
+        expect(messageText(request)).not.toContain(positioning);
+        expect(messageText(request)).not.toContain(progress);
+      }
       expect(await memory.supportsAtomicWorkingMemoryMerge()).toBe(false);
     } finally {
       await mastra.shutdown();
