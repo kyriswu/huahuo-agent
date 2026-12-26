@@ -30,11 +30,13 @@ export function traceLogger(base: ConsoleLogger): ConsoleLogger {
   }});
 }
 
-const events = new Set(['http.server.completed','http.client.completed','agent.run.ended','observability.ready','observability.failed','exception']);
+const events = new Set(['http.server.completed','http.client.completed','agent.run.ended','agent.pod.drain_started','agent.pod.drain_completed','agent.pod.drain_timed_out','observability.ready','observability.failed','asset_graph.output_issue','chat.conversation.record_failed','chat.message_assets.unavailable','exception']);
 const outcomes = new Set(['success','aborted','redirect','client_error','server_error','http_error','business_error','network_error','timeout','cancelled','response_error','error','abort','interrupted','suspend','limit','blocked','unknown']);
 const errorTypes = new Set(['Error','TypeError','RangeError','SyntaxError','AbortError','TimeoutError','MastraError','ZodError','ServerRequestError','other']);
 const errorCodes = new Set(['EADDRINUSE','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EPIPE','ABORT_ERR','SERVER_TIMEOUT','SERVER_REQUEST_CANCELLED','SERVER_UNAVAILABLE','SERVER_REQUEST_FAILED','SERVER_RESPONSE_INVALID','METRICS_LISTEN_FAILED','EXECUTION_FAILED']);
 const levels = ['debug','info','warn','error'] as const;
+const graphOutputCodes = new Set(['ASSET_GRAPH_OUTPUT_TRUNCATED','ASSET_GRAPH_INCOMPLETE_OUTPUT','ASSET_GRAPH_INVALID_JSON',
+  'ASSET_GRAPH_INVALID_SCHEMA','ASSET_GRAPH_NO_VALID_TERMS','ASSET_GRAPH_PARTIAL_OUTPUT','ASSET_GRAPH_MODEL_ERROR']);
 type Level = typeof levels[number];
 const knownFiles = new Set(['index.js','index.mjs','index.ts','http-client.ts','request-trace.ts','logging.ts','trace.ts','mastra.ts','tracing.ts','metrics.ts','first-text.ts','huox.ts','weather-agent.ts','observability.test.ts']);
 const nativeStackGetter=Object.getOwnPropertyDescriptor(new Error(),'stack')?.get;
@@ -99,9 +101,13 @@ function safeFields(args: unknown[]): Record<string, unknown> {
       else if (key === 'operation') result[key] = operationLabel(value);
       else if (key === 'method' && typeof value === 'string' && ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','OTHER'].includes(value)) result[key] = value;
       else if (key === 'reason' && typeof value === 'string' && ['client_abort','connection_error','response_incomplete'].includes(value)) result[key] = value;
+      else if (key === 'step' && (value === 'extract' || value === 'select')) result[key] = value;
+      else if ((key === 'validMentions' || key === 'rejectedMentions') && typeof value === 'number'
+        && Number.isSafeInteger(value) && value >= 0 && value <= 1024) result[key] = value;
+      else if (key === 'pending' && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) result[key] = value;
       else if ((key === 'statusCode' || key === 'durationMs') && typeof value === 'number' && Number.isFinite(value) && value >= 0) result[key] = value;
       else if (key === 'statusCode' && value === 'none') result[key] = value;
-      else if (key === 'code' && typeof value === 'string' && errorCodes.has(value)) result[key] = value;
+      else if (key === 'code' && typeof value === 'string' && (errorCodes.has(value) || graphOutputCodes.has(value))) result[key] = value;
       else if (key === 'err' && value && typeof value === 'object') {
         const err = dataFields(value);
         const type = typeof err.type === 'string' && errorTypes.has(err.type) ? err.type : 'other';

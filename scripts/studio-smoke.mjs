@@ -10,6 +10,8 @@ const probe=net.createServer(); await new Promise(r=>probe.listen(0,'127.0.0.1',
 const port=probe.address().port; await new Promise(r=>probe.close(r));
 const env={}; for(const key of ['PATH','HOME','TMPDIR','VOLTA_HOME'])if(process.env[key])env[key]=process.env[key];
 Object.assign(env,{APP_ENV:'test',NODE_ENV:'production',MASTRA_SKIP_DOTENV:'true',MASTRA_TELEMETRY_DISABLED:'1',MASTRA_POSTGRES_PASSWORD:'',HUAHUO_STUDIO_AUTH_ENABLED:'true',HUAHUO_AGENT_PUBLIC_PATH:'/agent',HUAHUO_STUDIO_ORIGIN:`http://127.0.0.1:${port}`,HUAHUO_SERVER_BASE_URL:'http://127.0.0.1:1',MASTRA_STUDIO_PATH:`${root}/.mastra/output/studio`,MASTRA_HOST:'127.0.0.1',PORT:String(port)});
+// Studio smoke uses only its ephemeral HTTP port. Metrics have separate tests.
+env.METRICS_ENABLED='false';
 if (production) Object.assign(env,{APP_ENV:'production',HUAHUO_STUDIO_AUTH_ENABLED:'false',HUAHUO_SERVER_BASE_URL:'http://server.fixture.invalid'});
 const child=spawn(process.execPath,['.mastra/output/index.mjs'],{cwd:root,env,stdio:['ignore','pipe','pipe']});
 let logs='';child.stdout.on('data',s=>logs+=s);child.stderr.on('data',s=>logs+=s);
@@ -21,7 +23,11 @@ try{
  const request=(path,withIdentity=true)=>fetch(base+path,{headers:withIdentity?headers:{},redirect:'manual',signal:AbortSignal.timeout(4000)});
  assert.equal((await request('/api/agents',false)).status,401);
  const api=await request('/api/agents');assert.equal(api.status,200);
- assert(JSON.stringify(await api.json()).includes('huox'),'AGENT_SCHEMA_UNEXPECTED');
+ const agentList=await api.json();
+ const specialists=['language-style','topic-recommendation','personal-ip','marketing','vlog-design','creative-refinement','video-analysis','content-sources','personal-inquiry'];
+ for(const id of ['huox','deep-positioning',...specialists]) assert.equal(agentList[id]?.id,id,'AGENT_MISSING_FROM_BUILT_STUDIO');
+ assert.deepEqual(Object.keys(agentList.huox.agents).sort(),specialists.sort());
+ assert.deepEqual(Object.keys(agentList['deep-positioning'].agents),[]);
  if (production) {
   const html=await readFile(`${root}/.mastra/output/studio/index.html`,'utf8');
   const asset=/<script type="module"[^>]*src="\.\/([^"]+)"/.exec(html)?.[1];assert(asset,'STUDIO_ASSET_MISSING');
@@ -43,8 +49,43 @@ try{
  assert(html.includes('<base href="/agent/"'),'BASE_PATH_MISSING');
  assert(html.includes("window.MASTRA_API_PREFIX = '/agent/api';"),'API_PREFIX_MISSING');
  assert(html.includes("window.MASTRA_AUTO_DETECT_URL = 'true';"),'PUBLIC_ORIGIN_MISSING');
+ const labelsMatch = /<script id="huahuo-studio-skill-labels">\s*\(\(\) => \{\s*const labels = ([^\n]+);/u.exec(html);
+ assert(labelsMatch, 'STUDIO_SKILL_LABELS_MISSING');
+ const labels = JSON.parse(labelsMatch[1]);
+ const skillIds = new Set();
+ for (const id of [...specialists, 'deep-positioning']) {
+   for (const { name } of agentList[id].skills) {
+     if (skillIds.has(name)) continue;
+     skillIds.add(name);
+     const detail = await request('/api/agents/' + id + '/skills/' + name);
+     assert.equal(detail.status, 200);
+     const skill = await detail.json();
+     assert.equal(skill.name, name, 'SKILL_IDENTIFIER_CHANGED');
+     assert.equal(labels[name], skill.metadata.display_name, 'STUDIO_SKILL_LABEL_MISMATCH');
+   }
+ }
+ assert.equal(labels['an-marketing'], '引流获客视频全流程');
+ assert.deepEqual(Object.keys(labels).sort(), [...skillIds].sort());
  const js=/<script type="module"[^>]*src="\.\/([^"]+)"/.exec(html)?.[1];assert(js,'STUDIO_ASSET_MISSING');
  assert.equal((await request('/agent/'+js)).status,200);
- console.log(JSON.stringify({status:'passed',checks:['built-native-Studio-html','prefixed-assets','public-login-links','gateway-cookie-Studio-login','trusted-native-api','anonymous-api-401'],externalServices:false}));
+ console.log(JSON.stringify({status:'passed',checks:['built-native-Studio-html','prefixed-assets','public-login-links','gateway-cookie-Studio-login','trusted-native-api','anonymous-api-401','localized-skill-labels'],externalServices:false}));
  }
+ // A Studio tab keeps this subscription open. It should not hold up preStop.
+ let refreshReader;
+ if (!production) {
+  const refresh=await request('/agent/refresh-events');
+  assert.equal(refresh.status,200);
+  refreshReader=refresh.body.getReader();
+  assert(new TextDecoder().decode((await refreshReader.read()).value).includes('connected'));
+ }
+ const beforeDrain=await request('/readyz',false);
+ assert.equal(beforeDrain.status,200);assert.equal((await beforeDrain.json()).ready,true);
+ const drained=await fetch(base+'/-/drain',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000)});
+ assert.equal(drained.status,200);assert.deepEqual(await drained.json(),{completed:true,pending:0});
+ assert.equal((await request('/readyz',false)).status,503);
+ assert.equal((await request('/health',false)).status,200);
+ const rejected=await request('/api/agents');
+ assert.equal(rejected.status,503);assert.equal((await rejected.json()).error.code,'AGENT_DRAINING');
+ await refreshReader?.cancel();
+ console.log(JSON.stringify({status:'passed',checks:['loopback-pod-drain','readiness-off-liveness-on','draining-admission-503',...(!production?['idle-studio-subscription']:[])]}));
 }catch(error){console.error(error);console.error(logs.slice(-2500));process.exitCode=1;}finally{child.kill('SIGTERM');await new Promise(resolve=>{if(child.exitCode!==null)return resolve();child.once('exit',resolve);const t=setTimeout(()=>child.kill('SIGKILL'),5000);t.unref();});}

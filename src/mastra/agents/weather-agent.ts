@@ -1,5 +1,5 @@
-import { Agent } from '@mastra/core/agent';
-import { Memory } from '@mastra/memory';
+import { LifecycleAgent } from '../lifecycle-agent.js';
+import { ConversationMemory } from '../memory/conversation-memory.ts';
 
 import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
@@ -7,7 +7,7 @@ import { weatherTool } from '../tools/weather-tool.ts';
 import { firstTextProcessor } from '../../observability/first-text.js';
 const telemetryProcessor = firstTextProcessor('weather-agent');
 
-export const weatherAgent = new Agent({
+export const weatherAgent = new LifecycleAgent({
   id: 'weather-agent',
   name: 'Weather Agent',
   instructions:
@@ -15,9 +15,8 @@ export const weatherAgent = new Agent({
   model: agentModel,
   inputProcessors: [telemetryProcessor],
   outputProcessors: [telemetryProcessor],
-  memory: new Memory({
+  memory: new ConversationMemory({
     options: {
-      lastMessages: mastraConfig.memoryLastMessages,
       generateTitle: mastraConfig.memoryGenerateTitle,
     },
   }),

@@ -35,18 +35,18 @@
   -> Server 校验权限并检索活跃索引
 ```
 
-知识库工具接收查询文本、检索模式和数量上限。Server 根据受信用户与会话决定授权范围。
+知识库工具接收查询文本、检索模式、数量上限和可选的资产与时间筛选。Server 根据受信用户与会话决定授权范围。
 
 ## 服务交互
 
-### 独立入库工具
+### 知识库入库
 
-仓库中的入库、状态迁移和恢复检查通过命令行运行。详见 [RAG 检索与独立入库工具](rag-implementation-plan.md)。
+知识库入库与恢复检查由 huahuo-server 统一负责。详见 [RAG 检索](rag-implementation-plan.md)。
 
 ### Agent 请求
 
 1. 受信入口传入已验证的用户与会话，Agent 用用户身份限制 Mastra Memory 的资源范围。
-2. Agent 读取 Mastra Memory 中的历史并按上下文预算裁剪。
+2. Agent 通过 Mastra Memory 读取当前身份和会话可见的历史。对话不按条数或估算的字节数裁剪，输入窗口和输出长度由模型服务决定。已选材料按任务检索或分页读取，保留原文、版本和续读位置。
 3. 知识库工具通过 `RagClient` 调用 Server，沿用请求身份和取消信号。
 4. Server 返回排序后的文本片段、来源和检索元数据，Agent 将结果交给模型。
 
@@ -56,14 +56,8 @@
 src/mastra/
   Agent、Tool、Workflow 和 Memory 注册
 
-src/application/
-  独立 RAG 工具的切片、入库和索引版本切换
-
-src/adapters/
-  独立 RAG 工具的 Embedding 和 PostgreSQL 持久化
-
 src/server/
-  Server HTTP 客户端和检索契约
+  Server HTTP 客户端、检索契约和模型证据整理
 
 src/extensions/huahuo/
   花火配置、默认组合、事件名称和服务地址适配

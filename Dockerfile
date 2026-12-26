@@ -13,7 +13,7 @@ RUN pnpm install --frozen-lockfile
 COPY tsconfig.json ./
 COPY src ./src
 COPY skills ./skills
-COPY scripts/release/smoke.mjs scripts/release/server-preflight.mjs scripts/release/runtime-check.mjs scripts/release/kubernetes-preflight.mjs ./release/
+COPY scripts/release/smoke.mjs scripts/release/server-preflight.mjs scripts/release/runtime-check.mjs scripts/release/kubernetes-preflight.mjs scripts/release/pod-drain.mjs ./release/
 ARG MASTRA_BUILD_STUDIO=true
 RUN export NODE_OPTIONS=--max-old-space-size=768 \
     npm_config_network_concurrency=4 \

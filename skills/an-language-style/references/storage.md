@@ -1,6 +1,6 @@
 # 语言风格保存协议｜Resource Memory
 
-先读 [Mastra 运行与资源记忆协议](mastra-runtime.md)。本项目不使用原包的用户目录、Markdown 当前文件或 Python 保存脚本。认证用户的 `languageStyleProfile` 与 `languageStyleLearning` 是定位记忆以外的独立原生键，沿用服务端 Resource 归属，不由提示词选择用户。
+先读 [Mastra 运行与资源记忆协议](mastra-runtime.md)。本项目不使用原包的用户目录、Markdown 当前文件或 Python 保存脚本。认证用户的 `languageStyleProfile` 与 `languageStyleLearning` 是本项目的两个风格键，沿用服务端 Resource 归属，不由提示词选择用户。
 
 ## 一份当前档案，学习资料另分用途
 
@@ -18,7 +18,7 @@
 2. **区分来源与同源组。** 七类 `kind` 沿用原方法；本人样文、口述、改稿对照才可支持本人表达观察，外部参考、目标偏好、未知来源与明确认领的 AI 表达分别保留身份。`correction` 必须有前稿 `beforeText`，其他类别不携带前稿；`adopted-ai` 必须有明确认领说明 `adoptionNote`，其他类别不携带它。用户认可一句话不能把整篇稿保存为本人认领样本。
 3. **保留原文与引用关系。** 在 `languageStyleLearning.sources` 中保存完整获准 `originalText`、`sourceId`、`lineage`、`scope`、`sourceNote`。同稿变体沿用 lineage，不制造独立样本或脚本去重证明；逻辑编号先核对本 Resource 已有项，沿用既存来源与规则编号，不虚构数据库消息 ID、路径或 SHA256。
 4. **形成有效档案与学习记录。** 只将有依据、范围明确且按方法生效的表达选择放入 `languageStyleProfile.activePreferences`；候选、停用、被替代及其理由放入 `languageStyleLearning.observations`。相关背景在 languageWorld 中区分已知／暂定／目标。更新 `sourceIndex`、场景差异及必要 learningRecords，保留未受影响内容、反例和尚有用的候选／冲突。来源入库不等于规则生效，不能把主题频率、固定结论或内容纠正伪装成语言偏好。
-5. **提交获准变化。** 使用 `updateWorkingMemory({ memory: { languageStyleProfile: { /* 变化字段 */ }, languageStyleLearning: { /* 变化字段 */ } } })`，只放本次实际修改的键；相互引用的资料尽量同次提交，不覆盖定位与无关记忆。嵌套对象字段合并，数组整体替换，必须保留完整旧数组里的仍有效项；不能只传新增一项而清空已有来源、偏好或学习记录。没有变化不写入。
+5. **提交获准变化。** 使用 `updateWorkingMemory({ memory: { languageStyleProfile: { /* 变化字段 */ }, languageStyleLearning: { /* 变化字段 */ } } })`，只放本次实际修改的键；相互引用的资料尽量同次提交，保留无关的现有资料。嵌套对象字段合并，数组整体替换，必须保留完整旧数组里的仍有效项；不能只传新增一项而清空已有来源、偏好或学习记录。没有变化不写入。
 6. **按实际结果回报。** 工具返回成功后才简述新增／修正／候选条目、适用范围及“已保存到当前用户语言风格记忆”。失败或未调用时提供可复制档案稿，明确未保存。没有独立记忆回读工具，不伪造回读、文件路径、版本与哈希回执；后续请求由框架重新加载当前值。
 
 定位或自述作为背景时，按实际性质选择 `author`、`oral` 或 `unknown`，在 `sourceNote` 说明用途为语言世界背景并保留事实／推演／目标的区别；不把报告措辞当本人用语。明确长期要求可作为 `preference` 的完整原话保存，不连带收录一整篇 AI 稿。

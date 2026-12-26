@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261203-agent-test-ack-initial",
-  "baseRevision": null,
+  "id": "20261226-huox-turn-tool-policy",
+  "baseRevision": "32076f8ef9bf5ae83aeee4830d60298cf2ef2c05",
   "services": [
     "agent"
   ],
@@ -11,15 +11,16 @@
     "dataChange": "none"
   },
   "configuration": {
-    "mode": "candidate",
+    "mode": "reuse",
     "reviewedFiles": [
+      "package.json",
+      "pnpm-lock.yaml",
       ".env.example",
       "Dockerfile",
-      "k8s/base/deployment.yaml",
-      "k8s/overlays/test/deployment.yaml",
-      "scripts/release/kubernetes-preflight.mjs",
+      "src/mastra/config.ts",
       "src/mastra/index.ts",
-      "src/studio/config.ts"
+      "k8s/base/deployment.yaml",
+      "k8s/overlays/test/deployment.yaml"
     ],
     "changes": []
   },
