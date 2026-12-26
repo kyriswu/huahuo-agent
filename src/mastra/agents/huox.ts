@@ -13,7 +13,7 @@ import { readChatMaterials } from '../tools/read-chat-materials.ts';
 import { getRecordingStatus } from '../tools/recording-status.js';
 import { getAssetActivity, analyzeAssetActivity, activityOutputGuard } from '../tools/asset-activity.js';
 import { huoxAssetScope, materialAnswerGuard } from './huox-asset-scope.ts';
-import { createHuoxSearchPolicy, huoxToolScope } from './huox-tool-policy.ts';
+import { createHuoxToolPolicy, huoxToolScope } from './huox-tool-policy.ts';
 import { onlineSearch, urlFetch } from '../tools/mcp/index.ts';
 import { HuoxMemory } from '../memory/huox-memory.ts';
 import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
@@ -51,12 +51,12 @@ export const huoxAgent = new LifecycleAgent({
   defaultOptions: () => {
     const delivery = createHuoxDelivery();
     const timing = createHuoxTiming();
-    const search = createHuoxSearchPolicy();
+    const policy = createHuoxToolPolicy();
     return {
       maxSteps: 20,
-      hooks: search.hooks,
+      hooks: policy.hooks,
       experimentalTransform: compactHuoxStream,
-      inputProcessors: [timing.processor, ...huoxInputProcessors, search.processor, delivery.inputProcessor],
+      inputProcessors: [timing.processor, ...huoxInputProcessors, policy.processor, delivery.inputProcessor],
       outputProcessors: [materialAnswerGuard, ...(mastraConfig.activityEnabled ? [activityOutputGuard] : []),
         delivery.processor, timing.processor, telemetryProcessor],
       delegation: {

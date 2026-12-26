@@ -58,6 +58,13 @@ export function requireActivity(context: RequestContext, runId: string, tool: Ac
   if (grant?.runId === runId) grant.required = tool;
 }
 
+// Keep the previously authorized definition available for late calls so the
+// hook can skip them before Mastra reports an unknown tool.
+export function completedActivity(context: RequestContext, runId: string) {
+  const grant = grants.get(context);
+  return grant?.runId === runId && grant.used ? grant.required : undefined;
+}
+
 export const activityOutputGuard = {
   id: 'huox-activity-output',
   async processOutputStream({ part, requestContext, abort, state }) {
@@ -130,7 +137,7 @@ async function read(tool: ActivityName, input: ActivityWindow, context: ToolExec
 
 const dateLookup = /哪[几些]天|哪天|哪[几些]日|日期|which days/iu;
 const instructions = '只统计本人当前有效、非未编辑预置资产，按账号时区的创建日计数，含处理中。days 为已结束的自然日数，offsetDays 从昨天往前跳过的天数，合计最多62。今天和范围外先说明限制。回答注明日期、时区、口径。录音卡用 recorder_card，自由创作用 free_create，聊天沉淀用 ai_chat。不可把资产数当录制或转写次数。只调用一次，失败时说明无法统计，不能猜测或改用检索计数。';
-const visibleResult = z.object({ status: z.enum(['ok', 'partial', 'unavailable']),
+const visibleResult = z.object({ status: z.enum(['ok', 'partial', 'unavailable', 'skipped']),
   summary: z.object({ fromDate: z.iso.date(), toDateExclusive: z.iso.date(),
     timeZone: z.string().max(64), total: z.number().int().nonnegative() }).optional() });
 export function projectActivity(output: unknown) {
@@ -194,6 +201,7 @@ function formatActivity(output: { status: 'unavailable' } | {
 }
 
 function forModel(output: unknown) {
+  if (projectActivity(output).status === 'skipped') return { type: 'text', value: '已跳过重复统计，请使用第一次查询的结果。' };
   return { type: 'text', value: formatActivity(output as Parameters<typeof formatActivity>[0]) };
 }
 

@@ -102,6 +102,7 @@ export const huoxAssetScope = {
       return { prompt: prompt.map((message, index) => index === latestUser && message.role === 'user'
         ? { ...message, content: [...message.content, {
           type: 'text' as const, text: '\n先调用 ' + tool + ' 获取真实数据。此步只发工具调用，收到结果后再回答。' +
+            (isActivityTool(tool) ? '本轮只调用一次，不要并行或重复调用。' : '') +
             (tool === 'analyzeAssetActivity' ? '单日条件的 code 写成 d => 布尔表达式，仅保留用户明确要求的条件。' : ''),
         }] }
         : message) };

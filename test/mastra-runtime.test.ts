@@ -215,7 +215,8 @@ describe('Mastra runtime compatibility', () => {
     ['getAssetActivity', 'cliproxy'], ['analyzeAssetActivity', 'cliproxy'],
     ['getAssetActivity', 'deepseek'], ['analyzeAssetActivity', 'deepseek'],
     ['analyzeAssetActivity', 'deepseek', '帮我找出过去7天里自由创作和聊天沉淀同时有记录的日期。'],
-  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string) => {
+    ['analyzeAssetActivity', 'deepseek', '帮我找出过去7天里自由创作和聊天沉淀同时有记录的日期。', true],
+  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string, empty = false) => {
     vi.resetModules();
     const owner = randomUUID();
     const env = {
@@ -254,7 +255,7 @@ describe('Mastra runtime compatibility', () => {
         return Response.json({ success: true, traceId: 'activity-test', data: {
           timeZone: 'Asia/Shanghai', asOf: '2026-12-21T03:00:00Z', complete: true,
           fromDate: '2026-12-14', toDateExclusive: '2026-12-21',
-          rows: jointQuestion ? [
+          rows: empty ? [{ date: '2026-12-17', assetKind: 'image', sourceKind: 'home_upload', count: 3 }] : jointQuestion ? [
             { date: '2026-12-17', assetKind: 'creative', sourceKind: 'free_create', count: 1 },
             { date: '2026-12-17', assetKind: 'creative', sourceKind: 'ai_chat', count: 2 },
           ] : [{ date: '2026-12-17', assetKind: 'audio', sourceKind: 'recorder_card', count: 5 }],
@@ -269,10 +270,17 @@ describe('Mastra runtime compatibility', () => {
       if (fail) return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({days:7, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
       ] }, 'tool_calls');
-      if (body.messages.at(-1)?.role === 'tool') return chatResponse(body, { role: 'assistant', content: '统计完成' }, 'stop');
+      if (body.messages.at(-1)?.role === 'tool') {
+        if (jointQuestion && requests.length === 2) return chatResponse(body, { role: 'assistant', tool_calls: [
+          {id:'activity-late', type:'function', function:{name, arguments:JSON.stringify(args)}},
+        ] }, 'tool_calls');
+        return chatResponse(body, { role: 'assistant', content: '统计完成' }, 'stop');
+      }
       return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-1', type:'function', function:{name, arguments:JSON.stringify(args)}},
-        {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7}'}},
+        {id:'activity-2', type:'function', function: jointQuestion
+          ? { name, arguments: JSON.stringify(args) }
+          : { name:'getAssetActivity', arguments:'{"days":7}' }},
       ] }, 'tool_calls');
     }));
     const api = await createHonoServer(runtime);
@@ -302,13 +310,23 @@ describe('Mastra runtime compatibility', () => {
           .not.toContain('上一轮实际委派');
       }
       expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual([name]);
+      expect(JSON.stringify(requests[0]?.messages)).toContain('本轮只调用一次');
       expect(requests[0]?.tool_choice).toMatchObject({type:'function',function:{name}});
       if (provider === 'deepseek') expect(requests[0]?.thinking).toEqual({type: 'disabled'});
-      expect(requests[1]?.tools?.map(tool => tool.function.name)).not.toContain(name);
+      expect(requests[1]?.tool_choice).toBe('none');
+      expect(requests[1]?.tools?.map(tool => tool.function.name)).toEqual([name]);
       expect(reads).toHaveLength(1);
       expect(reads[0]!.headers.get('x-huahuo-user-id')).toBe(owner);
       expect(await reads[0]!.json()).toEqual({days:7});
-      expect(JSON.stringify(requests[1]?.messages.at(-2))).toContain(analysis ? '2026-12-17' : '录音卡 5 条');
+      expect(JSON.stringify(requests[1]?.messages.at(-2))).toContain(empty ? '共 0 天' : analysis ? '2026-12-17' : '录音卡 5 条');
+      if (jointQuestion) {
+        const frames = live.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)) as ChunkType);
+        expect(frames.flatMap(f => f.type === 'tool-result' ? [f.payload.result] : []))
+          .toEqual([expect.objectContaining({ status: 'ok' }), { status: 'skipped' }, { status: 'skipped' }]);
+        expect(requests[2]?.tool_choice).toBe('none');
+        expect(JSON.stringify(requests[2]?.messages)).toContain('已跳过重复统计');
+        expect(JSON.stringify(requests[2]?.messages)).not.toContain('统计未完成');
+      }
       const replay = await api.request('/api/agents/huox/observe', { method: 'POST', headers,
         body: JSON.stringify({ runId }), signal: AbortSignal.timeout(3000) });
       const saved = await api.request('/api/memory/threads/' + thread + '/messages?agentId=huox', { headers });
@@ -318,11 +336,20 @@ describe('Mastra runtime compatibility', () => {
       const history = await persisted!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
       for (const value of [live, await replay.text(), await saved.text(), JSON.stringify(history)]) {
         expect(value).toContain(name);
-        if (analysis) {
+        if (empty) {
+          expect(value).toContain('符合条件的日期共 0 天');
+        } else if (analysis) {
           expect(value).toContain('2026-12-17');
           expect(value).toContain(jointQuestion ? '自由创作 1 条，聊天沉淀 2 条' : '录音卡 5 条');
         } else expect(value).toContain('录音卡 5 条');
         expect(value).not.toContain('PRIVATE_SCRIPT');
+        if (jointQuestion) {
+          expect(value).not.toContain('tool-error');
+          expect(value).not.toContain('output-error');
+          expect(value).not.toContain('统计未完成');
+          expect(value).not.toContain('unavailable');
+          expect(value).not.toContain('日期筛选失败');
+        }
         expect(value).not.toContain('external_readDailyCounts');
         expect(value).not.toContain('bySource');
         expect(value).not.toContain('byKind');

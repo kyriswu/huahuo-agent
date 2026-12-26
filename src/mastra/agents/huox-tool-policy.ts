@@ -5,7 +5,8 @@ import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn } from '../chat-attachment-turn.ts';
 import { ragQueryInputSchema } from '../../server/rag-client.js';
 import { agentModel } from '../model-config.ts';
-import { activityToolsForStep, asksSourceDates, isActivityTool, isSourceFilter, requireActivity } from '../tools/asset-activity.js';
+import { activityToolsForStep, asksSourceDates, completedActivity, isActivityTool, isSourceFilter,
+  requireActivity } from '../tools/asset-activity.js';
 import { recordingToolName } from '../tools/recording-status.js';
 import { materialToolStep } from './huox-asset-scope.ts';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
@@ -17,6 +18,11 @@ const searchFinished = '本轮素材检索已结束，请勿再次调用 huahuoR
 function isEmptySearchStep(step: ProcessInputStepArgs['steps'][number]) {
   const searches = step.toolResults.filter(result => result.toolName === ragToolName);
   return searches.length > 0 && searches.every(result => emptyRagOutput.safeParse(result.output).success);
+}
+
+function thinkingOptions(providerOptions: ProcessInputStepArgs['providerOptions']) {
+  if (!agentModel.startsWith('deepseek/')) return {};
+  return { providerOptions: { ...providerOptions, deepseek: { ...providerOptions?.deepseek, thinking: { type: 'disabled' } } } };
 }
 
 function planTools(args: ProcessInputStepArgs) {
@@ -43,6 +49,17 @@ function planTools(args: ProcessInputStepArgs) {
   const attempted = target && steps.some(step => step.toolCalls.some(call => call.toolName === target));
 
   const available = activeTools ?? Object.keys(tools ?? {});
+  const completed = requestContext && runId ? completedActivity(requestContext, runId) : undefined;
+  if (completed && available.includes(completed)) {
+    return {
+      activeTools: [completed],
+      toolChoice: 'none' as const,
+      systemMessages: [...systemMessages, { role: 'system' as const,
+        content: '本轮统计已执行，请根据第一次统计结果作答，不要再次调用统计工具。' }],
+      ...thinkingOptions(providerOptions),
+    };
+  }
+  const usedActivity = steps.some(step => step.toolCalls.some(call => isActivityTool(call.toolName)));
   const activity = !turn && !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
     ? activityToolsForStep(requestContext, runId, user, history) : [];
   const names = available.filter(name => {
@@ -74,7 +91,6 @@ function planTools(args: ProcessInputStepArgs) {
   const toolChoice = forced && names.includes(forced)
     ? { type: 'tool' as const, toolName: forced } : ambiguous ? 'none' as const
       : turn || target ? 'auto' as const : undefined;
-  const usedActivity = steps.some(step => step.toolCalls.some(call => isActivityTool(call.toolName)));
   let hint: string | undefined;
   if (activity.length > 0) {
     hint = (activityTarget
@@ -92,10 +108,7 @@ function planTools(args: ProcessInputStepArgs) {
     ...(hint && { systemMessages: [...systemMessages, { role: 'system' as const, content: hint }] }),
     ...(toolChoice !== undefined && { toolChoice }),
     // DeepSeek named tool choice requires disabled thinking throughout that turn.
-    ...((target || activityTarget || usedActivity)
-      && agentModel.startsWith('deepseek/') && {
-      providerOptions: { ...providerOptions, deepseek: { ...providerOptions?.deepseek, thinking: { type: 'disabled' } } },
-    }),
+    ...((target || activityTarget || usedActivity) && thinkingOptions(providerOptions)),
   };
 }
 
@@ -103,8 +116,9 @@ export const huoxToolScope = { id: 'huox-tool-scope', processInputStep: planTool
 
 // Keep the definition available for late model calls. Mastra rejects unknown names
 // before hooks can intercept them. The hook below closes only the actual RAG read.
-export function createHuoxSearchPolicy() {
+export function createHuoxToolPolicy() {
   let closed = false;
+  let activityCalled = false;
   const processor = {
     id: 'huox-search-stop',
     processInputStep({ steps, activeTools, systemMessages }) {
@@ -119,6 +133,11 @@ export function createHuoxSearchPolicy() {
   } satisfies Processor;
   const hooks = {
     beforeToolCall({ toolName, input }) {
+      // Parallel calls can arrive before the first read has completed.
+      if (isActivityTool(toolName)) {
+        if (activityCalled) return { proceed: false, output: { status: 'skipped' } };
+        activityCalled = true;
+      }
       if (!closed || toolName !== ragToolName) return;
       const parsed = ragQueryInputSchema.safeParse(input);
       return { proceed: false, output: {
