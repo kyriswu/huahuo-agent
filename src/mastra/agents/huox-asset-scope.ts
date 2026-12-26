@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { REPROCESS_PART_KEY, type Processor } from '@mastra/core/processors';
 import type { ChunkType } from '@mastra/core/stream';
 import type { RequestContext } from '@mastra/core/request-context';
@@ -9,6 +10,7 @@ import { asksRecordingStatus, recordingToolName, recordingUnavailable } from '..
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
 
+const emptyRagOutput = z.object({ type: z.literal('json'), value: z.object({ results: z.tuple([]) }) });
 const materialAnswers = new WeakMap<RequestContext, { runId: string; answer: string }>();
 
 export const materialAnswerGuard = {
@@ -107,7 +109,11 @@ export const huoxAssetScope = {
     const available = activeTools ?? Object.keys(tools ?? {});
     const activity = !turn && !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
       ? activityToolsForStep(requestContext, runId, user, history) : [];
+    const recent = steps.slice(-2);
+    const exhaustedSearch = recent.length === 2 && recent.every(step => step.toolResults.length > 0
+      && step.toolResults.every(tool => tool.toolName === ragToolName && emptyRagOutput.safeParse(tool.output).success));
     const names = available.filter(name => {
+      if (name === ragToolName && exhaustedSearch) return false;
       if (name === recordingToolName) return false;
       if (isActivityTool(name)) return activity.some(allowed => allowed === name);
       if (name === materialToolName) return !!turn?.documents.length;

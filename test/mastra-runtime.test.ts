@@ -1220,6 +1220,17 @@ describe('Mastra runtime compatibility', () => {
         modelRequests.push(body);
         const current = body.messages.map(message => message.role).lastIndexOf('user');
         const tool = body.messages.slice(current + 1).find(message => message.role === 'tool');
+        if (JSON.stringify(body.messages[current]).includes('个人 IP')) {
+          expect(JSON.stringify(body.messages)).not.toContain('QZ417');
+          expect(JSON.stringify(body.messages)).not.toContain('退货时限为七天');
+          if (!body.tools?.some(entry => entry.function.name === 'huahuoRagQueryTool')) {
+            return chatResponse(body, { role: 'assistant', content: '请补充个人经历。' }, 'stop');
+          }
+          return chatResponse(body, { role: 'assistant', tool_calls: [{
+            id: 'personal-' + modelRequests.length, type: 'function',
+            function: { name: 'huahuoRagQueryTool', arguments: '{"query":"简历和特长"}' },
+          }] }, 'tool_calls');
+        }
         if (tool) {
           return chatResponse(body, { role: 'assistant', content: String(tool.content).includes(prefix)
             ? '已核对退货时限。' : '查到两个来源。' }, 'stop');
@@ -1239,7 +1250,9 @@ describe('Mastra runtime compatibility', () => {
         const input = await request.json() as Record<string, string>;
         queries.push(input);
         return Response.json({ success: true, data: {
-          query: input.query, mode: input.mode, results: hits,
+          query: input.query, mode: input.mode, results: input.mode === 'dense'
+            ? hits.map(hit => ({ ...hit, denseScore: input.query === '请查整个资产库' || (input.query.includes('退货') && hit.documentKey === first) ? 0.8 : 0.12 }))
+            : hits,
         }, traceId: 'asset-reference-test' });
       }
       if (request.url === serverBaseUrl + '/internal/v1/content-assets/read') {
@@ -1273,6 +1286,7 @@ describe('Mastra runtime compatibility', () => {
       expect(broad.status, stream).toBe(200);
       const sourceFrame = stream.split('\n').find(line => line.includes('tool-result'));
       expect(sourceFrame).toContain(first);
+      expect(sourceFrame).not.toContain(second);
       expect(sourceFrame).not.toContain(hits[0].content);
       const history = await api.request('/api/memory/threads/asset-thread/messages?agentId=huox', { headers });
       expect(history.status).toBe(200);
@@ -1280,6 +1294,7 @@ describe('Mastra runtime compatibility', () => {
       const reply = page.messages.find(message => message.role === 'assistant')!;
       expect(reply).toBeDefined();
       expect(JSON.stringify(reply)).not.toContain(hits[0].content);
+      expect(JSON.stringify(reply)).not.toContain(second);
       const followup = (text: string, sourceMessageId = reply.id) => [{
         id: randomUUID(), role: 'user', parts: [{ type: 'text', text }],
         metadata: { assetReference: { contentAssetId: first, sourceMessageId } },
@@ -1315,7 +1330,18 @@ describe('Mastra runtime compatibility', () => {
       const back = await send([{ id: randomUUID(), role: 'user', content: '请查整个资产库' }]);
       expect(await back.text()).toContain(second);
       expect(reads).toEqual([{ contentAssetId: first }, { contentAssetId: first }]);
-      expect(queries).toEqual(Array(2).fill({ query: '退货', mode: 'hybrid', topK: 10 }));
+      expect(queries.map(input => [input.mode, input.query])).toEqual([
+        ['hybrid', '退货'], ['dense', '有哪些退货要求？'], ['hybrid', '退货'], ['dense', '请查整个资产库'],
+      ]);
+      const empty = await send([{ id: randomUUID(), role: 'user', content: '查素材库，我适合做什么个人 IP？' }], 'empty-rag-thread');
+      const emptyStream = await empty.text();
+      expect(emptyStream).toContain('请补充个人经历');
+      expect(emptyStream).not.toContain(second);
+      expect(queries.slice(4).map(input => input.mode)).toEqual(['hybrid', 'dense', 'hybrid', 'dense']);
+      const saved = await api.request('/api/memory/threads/empty-rag-thread/messages?agentId=huox', { headers });
+      const savedText = await saved.text();
+      expect(savedText).not.toContain(first);
+      expect(savedText).not.toContain(second);
     } finally {
       await runtime.shutdown();
     }
@@ -1770,7 +1796,7 @@ describe('Mastra runtime compatibility', () => {
     const evidence = { mode: 'hybrid', query: 'Mastra upgrade', results: [{
       documentKey, sourceType:'content_asset', sourceRevision:partRevisionId, partRevisionId,
       title:'Upgrade document', sourceStart:0, sourceEnd:passage.length, content:passage,
-      displayMarkdown:passage, evidence:{child:passage}, context:null, images:[],
+      displayMarkdown:passage, evidence:{child:passage}, context:null, images:[], keywordScore: 4,
     }] };
     const answer = 'The local knowledge evidence confirms the upgrade.';
 
