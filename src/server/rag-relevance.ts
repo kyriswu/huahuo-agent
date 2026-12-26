@@ -22,7 +22,10 @@ function passageKey(hit: Hit) {
 
 /** Search the same authorized scope. Keep the original ranked passages only when
  * their relevance is supported by an absolute score or an explicit literal. */
-export async function findRelevantPassages(client: Pick<RagClient, 'query'>, input: RagQueryInput, question?: string, signal?: AbortSignal): Promise<RagQueryResult> {
+export async function findRelevantPassages(
+  client: Pick<RagClient, 'query'>, input: RagQueryInput, question?: string, signal?: AbortSignal,
+  verifyDense: RagClient['query'] = client.query.bind(client),
+): Promise<RagQueryResult> {
   const recalled = await client.query(input, signal);
   if (!recalled.results.length) return recalled;
   const query = sameText(input.query);
@@ -49,7 +52,8 @@ export async function findRelevantPassages(client: Pick<RagClient, 'query'>, inp
     }
   }
   if (unscored.size && recalled.mode !== 'keyword') {
-    const dense = await client.query({ ...input, query: verification, mode: 'dense' }, signal);
+    const dense = await verifyDense({ ...input, query: verification, mode: 'dense' }, signal);
+    signal?.throwIfAborted();
     for (const hit of dense.results) {
       const key = passageKey(hit);
       if (unscored.has(key) && passesScore(hit, dense.mode)) accepted.add(key);

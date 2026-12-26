@@ -9,7 +9,7 @@ const assetHitSchema = z.object({
   sourceStart: z.number().int().nonnegative(),
   sourceEnd: z.number().int().nonnegative(),
 });
-const hitsSchema = z.object({ query: z.string(), results: z.array(z.unknown()) });
+const hitsSchema = z.object({ query: z.string(), results: z.array(z.unknown()), status: z.unknown().optional() });
 const materialSourcesSchema = z.object({ materials: z.array(z.object({
   contentAssetId: z.string().uuid().optional(), title: z.string().trim().min(1),
 })) });
@@ -21,6 +21,7 @@ export function projectAssetSources(result: unknown) {
   if (!response.success) return null;
   return {
     query: response.data.query,
+    ...(response.data.status === 'skipped' && { status: 'skipped' as const }),
     results: response.data.results.flatMap(row => {
       const parsed = assetHitSchema.safeParse(row);
       return parsed.success ? [parsed.data] : [];
