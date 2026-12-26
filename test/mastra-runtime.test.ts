@@ -278,11 +278,29 @@ describe('Mastra runtime compatibility', () => {
     const api = await createHonoServer(runtime);
     const thread = randomUUID(), runId = randomUUID();
     try {
+      if (jointQuestion) {
+        const memory = (await storage.getStore('memory'))!;
+        const now = new Date(Date.now() - 1000);
+        await memory.saveThread({ thread: { id: thread, resourceId: owner, title: '文案', createdAt: now, updatedAt: now } });
+        await memory.saveMessages({ messages: [
+          { id: randomUUID(), threadId: thread, resourceId: owner, role: 'user', createdAt: now,
+            content: { format: 2, parts: [{ type: 'text', text: '写获客文案' }] } },
+          { id: randomUUID(), threadId: thread, resourceId: owner, role: 'assistant', createdAt: new Date(+now + 1),
+            content: { format: 2, parts: [{ type: 'tool-invocation', toolInvocation: { state: 'result',
+              toolName: 'agent-marketing', toolCallId: randomUUID(), args: { prompt: '写获客文案' }, result: '成稿' } }] } },
+        ] });
+      }
       const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
         body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user',
           content: jointQuestion ?? (analysis ? '过去7天哪些天录音卡新增至少3条但没有自由创作？' : '我过去7天新增多少条录音卡资产？') }] }) });
       const live = await response.text();
       expect(response.status).toBe(200);
+      if (jointQuestion) {
+        const system = requests[0]?.messages.filter(message => message.role === 'system').map(message => message.content).join(' ');
+        expect(system).toContain('d.bySource.free_create');
+        expect(requests.flatMap(req => req.messages.filter(m => m.role === 'system').map(m => m.content)).join(' '))
+          .not.toContain('上一轮实际委派');
+      }
       expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual([name]);
       expect(requests[0]?.tool_choice).toMatchObject({type:'function',function:{name}});
       if (provider === 'deepseek') expect(requests[0]?.thinking).toEqual({type: 'disabled'});
@@ -1208,6 +1226,8 @@ describe('Mastra runtime compatibility', () => {
     const prefix = '退货时限为七天。';
     const queries: Array<Record<string, string>> = [];
     const reads: unknown[] = [];
+    let searchStep = 0;
+    let fetchCount = 0;
     const hits = [
       { documentKey: first, title: '售后政策', content: '退货时限为七天。' },
       { documentKey: second, title: '门店指南', content: '请出示凭证 QZ417。' },
@@ -1223,13 +1243,18 @@ describe('Mastra runtime compatibility', () => {
         if (JSON.stringify(body.messages[current]).includes('个人 IP')) {
           expect(JSON.stringify(body.messages)).not.toContain('QZ417');
           expect(JSON.stringify(body.messages)).not.toContain('退货时限为七天');
-          if (!body.tools?.some(entry => entry.function.name === 'huahuoRagQueryTool')) {
-            return chatResponse(body, { role: 'assistant', content: '请补充个人经历。' }, 'stop');
-          }
-          return chatResponse(body, { role: 'assistant', tool_calls: [{
-            id: 'personal-' + modelRequests.length, type: 'function',
-            function: { name: 'huahuoRagQueryTool', arguments: '{"query":"简历和特长"}' },
-          }] }, 'tool_calls');
+          searchStep++;
+          const askedForPage = JSON.stringify(body.messages[current]).includes('https://example.org/bio');
+          const finished = body.messages.some(m => m.role === 'system' && String(m.content).includes('本轮素材检索已结束'));
+          if ((!askedForPage && finished) || searchStep > 4) return chatResponse(body, { role: 'assistant', content: '请补充个人经历。' }, 'stop');
+          const names = ['huahuoRagQueryTool', 'huahuoRagQueryTool'];
+          // Ignore the stop once. On the next step, finish the separately requested public-page read.
+          if (searchStep === 4) names.push('urlFetch');
+          return chatResponse(body, { role: 'assistant', tool_calls: names.map((name, i) => ({
+            id: randomUUID(), type: 'function',
+            function: { name, arguments: JSON.stringify(name === 'urlFetch' ? { url: 'https://example.org/bio' }
+              : { query: '经历' + searchStep + '-' + i }) },
+          })) }, 'tool_calls');
         }
         if (tool) {
           return chatResponse(body, { role: 'assistant', content: String(tool.content).includes(prefix)
@@ -1245,6 +1270,10 @@ describe('Mastra runtime compatibility', () => {
             name, arguments: name === 'readChatMaterials' ? '{}' : JSON.stringify({ query: '退货' }),
           },
         }] }, 'tool_calls');
+      }
+      if (request.url === 'https://api.deepseek.com/v1/tools/fetch') {
+        fetchCount++;
+        return Response.json({ title: '公开资料', content: '公开简介' });
       }
       if (request.url === serverBaseUrl + '/internal/v1/rag/query') {
         const input = await request.json() as Record<string, string>;
@@ -1333,12 +1362,48 @@ describe('Mastra runtime compatibility', () => {
       expect(queries.map(input => [input.mode, input.query])).toEqual([
         ['hybrid', '退货'], ['dense', '有哪些退货要求？'], ['hybrid', '退货'], ['dense', '请查整个资产库'],
       ]);
-      const empty = await send([{ id: randomUUID(), role: 'user', content: '查素材库，我适合做什么个人 IP？' }], 'empty-rag-thread');
-      const emptyStream = await empty.text();
-      expect(emptyStream).toContain('请补充个人经历');
-      expect(emptyStream).not.toContain(second);
-      expect(queries.slice(4).map(input => input.mode)).toEqual(['hybrid', 'dense', 'hybrid', 'dense']);
-      const saved = await api.request('/api/memory/threads/empty-rag-thread/messages?agentId=huox', { headers });
+      for (const endpoint of ['stream', 'generate']) {
+        searchStep = 0;
+        const start = queries.length, requestStart = modelRequests.length, fetchedBefore = fetchCount;
+        const response = await api.request('/api/agents/huox/' + endpoint, { method: 'POST', headers,
+          body: JSON.stringify({ memory: { thread: 'empty-rag-thread-' + endpoint }, messages: [{
+            id: randomUUID(), role: 'user', content: '查素材库，我适合做什么个人 IP？再看 https://example.org/bio。',
+          }] }) });
+        const body = await response.text();
+        expect(response.status).toBe(200);
+        expect(body).toContain('请补充个人经历');
+        expect(body).not.toContain(second);
+        expect(body).not.toContain('"type":"tool-error"');
+        if (endpoint === 'stream') {
+          const results = body.split('\n').filter(line => line.startsWith('data: {'))
+            .map(line => JSON.parse(line.slice(6)) as ChunkType)
+            .flatMap(frame => frame.type === 'tool-result' && frame.payload.toolName === 'huahuoRagQueryTool'
+              ? [frame.payload.result] : []);
+          expect(results).toHaveLength(8);
+          expect(results.slice(4)).toEqual(Array.from({ length: 4 }, () =>
+            expect.objectContaining({ status: 'skipped', results: [], query: expect.any(String) })));
+        }
+        const requests = modelRequests.slice(requestStart);
+        expect(requests).toHaveLength(5);
+        expect(requests[2].tool_choice).not.toBe('none');
+        expect(requests[3].tool_choice).not.toBe('none');
+        expect(requests[2].tools?.map(tool => tool.function.name)).toContain('urlFetch');
+        expect(JSON.stringify(requests.at(-1)?.messages)).toContain('公开简介');
+        expect(JSON.stringify(requests)).not.toContain('not found');
+        expect(fetchCount - fetchedBefore).toBe(1);
+        const calls = queries.slice(start);
+        expect(calls.filter(call => call.mode === 'hybrid').map(call => call.query).sort())
+          .toEqual(['经历1-0', '经历1-1', '经历2-0', '经历2-1']);
+        expect(calls.filter(call => call.mode === 'dense')).toHaveLength(1);
+      }
+      // A new question in the same thread has a fresh retrieval budget and dense verification.
+      searchStep = 0;
+      const before = queries.length;
+      const next = await send([{ id: randomUUID(), role: 'user', content: '查素材库，我适合做什么个人 IP？' }], 'empty-rag-thread-stream');
+      expect(await next.text()).toContain('请补充个人经历');
+      expect(searchStep).toBe(3);
+      expect(queries.slice(before).map(call => call.mode).sort()).toEqual(['dense', 'hybrid', 'hybrid', 'hybrid', 'hybrid']);
+      const saved = await api.request('/api/memory/threads/empty-rag-thread-stream/messages?agentId=huox', { headers });
       const savedText = await saved.text();
       expect(savedText).not.toContain(first);
       expect(savedText).not.toContain(second);

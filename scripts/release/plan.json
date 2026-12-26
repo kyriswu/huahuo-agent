@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261226-huox-retrieval-relevance",
-  "baseRevision": "c3ad04199dceaa49ea7890f87570559a22f3613e",
+  "id": "20261226-huox-turn-tool-policy",
+  "baseRevision": "32076f8ef9bf5ae83aeee4830d60298cf2ef2c05",
   "services": [
     "agent"
   ],

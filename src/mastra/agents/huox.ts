@@ -8,11 +8,12 @@ import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
 
 import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
-import { huahuoRagQueryTool } from '../tools/huahuo-rag-query-tool.ts';
+import { createHuahuoRagQueryTool } from '../tools/huahuo-rag-query-tool.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
 import { getRecordingStatus } from '../tools/recording-status.js';
 import { getAssetActivity, analyzeAssetActivity, activityOutputGuard } from '../tools/asset-activity.js';
 import { huoxAssetScope, materialAnswerGuard } from './huox-asset-scope.ts';
+import { createHuoxSearchPolicy, huoxToolScope } from './huox-tool-policy.ts';
 import { onlineSearch, urlFetch } from '../tools/mcp/index.ts';
 import { HuoxMemory } from '../memory/huox-memory.ts';
 import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
@@ -20,7 +21,7 @@ import { firstTextProcessor } from '../../observability/first-text.js';
 import { attachmentHandoffKey, chatMaterialTurn, pastMaterialReads } from '../chat-attachment-turn.ts';
 import { materialLabelsIn } from './huox-routing.ts';
 const telemetryProcessor = firstTextProcessor('huox');
-const huoxInputProcessors = [telemetryProcessor, pastMaterialReads, huoxAssetScope];
+const huoxInputProcessors = [telemetryProcessor, pastMaterialReads, huoxAssetScope, huoxToolScope];
 
 /**
  * Primary Huahuo business agent.
@@ -50,10 +51,12 @@ export const huoxAgent = new LifecycleAgent({
   defaultOptions: () => {
     const delivery = createHuoxDelivery();
     const timing = createHuoxTiming();
+    const search = createHuoxSearchPolicy();
     return {
       maxSteps: 20,
+      hooks: search.hooks,
       experimentalTransform: compactHuoxStream,
-      inputProcessors: [timing.processor, ...huoxInputProcessors, delivery.inputProcessor],
+      inputProcessors: [timing.processor, ...huoxInputProcessors, search.processor, delivery.inputProcessor],
       outputProcessors: [materialAnswerGuard, ...(mastraConfig.activityEnabled ? [activityOutputGuard] : []),
         delivery.processor, timing.processor, telemetryProcessor],
       delegation: {
@@ -130,13 +133,13 @@ export const huoxAgent = new LifecycleAgent({
       },
     },
   }),
-  tools: {
+  tools: () => ({
     ...(mastraConfig.activityEnabled && { getAssetActivity }),
     ...(mastraConfig.activityEnabled && mastraConfig.activityCodeEnabled && { analyzeAssetActivity }),
-    huahuoRagQueryTool,
+    huahuoRagQueryTool: createHuahuoRagQueryTool(new Map()),
     readChatMaterials,
     getRecordingStatus,
     onlineSearch,
     urlFetch,
-  },
+  }),
 });
