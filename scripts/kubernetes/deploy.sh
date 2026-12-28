@@ -58,13 +58,15 @@ kube kustomize "$overlay" > "$stage/rendered.yaml" 2>/dev/null || fail AGENT_K8S
 
 # Kustomize writes one resource per YAML document. Separate the policy so it
 # reaches the API server before the Service and Deployment are created.
-awk -v policy="$stage/policy.yaml" -v workload="$stage/workload.yaml" \
+awk -v policy="$stage/policy.yaml" -v workload="$stage/workload.yaml" -v deployment="$stage/deployment.yaml" \
+    -v target="$target" \
     -v image="$image" -v expected_namespace="$namespace" '
   function emit() {
     if (resource !~ /[^[:space:]]/) return
     expected_name = kind == "NetworkPolicy" ? "huahuo-agent-ingress" : "huahuo-agent"
     if (name != expected_name || declared_namespace != expected_namespace) invalid = 1
     if (kind == "NetworkPolicy") print "---\n" resource > policy
+    else if (kind == "Deployment" && target == "production") print "---\n" resource > deployment
     else if (kind == "Deployment" || kind == "Service" || kind == "ServiceAccount")
       print "---\n" resource > workload
     else invalid = 1
@@ -90,11 +92,35 @@ awk -v policy="$stage/policy.yaml" -v workload="$stage/workload.yaml" \
 ' "$stage/rendered.yaml" || fail AGENT_K8S_RENDER_UNEXPECTED
 
 apply=(apply --server-side --field-manager=huahuo-agent-release --request-timeout=30s)
+deployment_apply=("${apply[@]}")
+if [[ "$target" == production ]]; then
+  # Only take over the pre-created zero-replica placeholder, pinned to the observed version.
+  kube get deployment/huahuo-agent -o json --request-timeout=15s >"$stage/current.json" 2>/dev/null || fail AGENT_K8S_DEPLOYMENT_READ_FAILED
+  if version=$(jq -er '
+    select(.spec.replicas == 0 and (.status.replicas // 0) == 0
+      and (.spec.template.spec.containers | length) == 1 and (.spec.template.spec.initContainers | length) == 1
+      and .spec.template.spec.containers[0].name == "agent" and .spec.template.spec.initContainers[0].name == "preflight"
+      and .spec.template.spec.containers[0].image == "example.invalid/huahuo-agent:unconfigured"
+      and .spec.template.spec.initContainers[0].image == "example.invalid/huahuo-agent:unconfigured")
+    | .metadata.resourceVersion | select(test("^[0-9]+$"))' "$stage/current.json"); then
+    awk -v version="$version" '{print} /^metadata:$/ {print "  resourceVersion: \"" version "\""}' \
+      "$stage/deployment.yaml" >"$stage/first.yaml"
+    mv "$stage/first.yaml" "$stage/deployment.yaml"
+    deployment_apply+=(--force-conflicts)
+  fi
+fi
 kube "${apply[@]}" --dry-run=server -f "$stage/policy.yaml" >/dev/null 2>&1 || fail AGENT_K8S_POLICY_INVALID
 kube "${apply[@]}" --dry-run=server -f "$stage/workload.yaml" >/dev/null 2>&1 || fail AGENT_K8S_WORKLOAD_INVALID
+if [[ "$target" == production ]]; then
+  kube "${deployment_apply[@]}" --dry-run=server -f "$stage/deployment.yaml" >/dev/null 2>&1 || fail AGENT_K8S_WORKLOAD_INVALID
+fi
 printf '%s\n' 'Kubernetes server validation passed.'
 kube "${apply[@]}" -f "$stage/policy.yaml" >/dev/null 2>&1 || fail AGENT_K8S_POLICY_APPLY_FAILED
 kube "${apply[@]}" -f "$stage/workload.yaml" >/dev/null 2>&1 || fail AGENT_K8S_WORKLOAD_APPLY_FAILED
+
+if [[ "$target" == production ]]; then
+  kube "${deployment_apply[@]}" -f "$stage/deployment.yaml" >/dev/null 2>&1 || fail AGENT_K8S_WORKLOAD_APPLY_FAILED
+fi
 
 verify_images() {
   local applied_images
