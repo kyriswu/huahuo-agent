@@ -4,8 +4,8 @@ import { CI_PATH, REPOSITORY, githubReader, isSha, readReleaseEventContext, veri
 
 export const component = 'agent';
 const finalJob = 'Agent CI';
-const allowed = component === 'server' ? ['api-server', 'admin', 'worker', 'scheduler'] : ['agent'];
-const required = ['database', 'api', 'configuration', component === 'server' ? 'tasks' : 'skills'];
+const allowed = ['agent'];
+const required = ['database', 'api', 'configuration', 'skills'];
 
 export function checkPlan(plan) {
   const pending = plan.rollout?.pendingPrerequisites;

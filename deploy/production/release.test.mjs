@@ -51,8 +51,10 @@ const check = async () => ({sha,ci:'12-1'});
 const digest = 'sha256:' + 'd'.repeat(64);
 function simulate(patch) {
   let calls = 0;
-  return action => {
+  return (action, args) => {
     if (calls++ === 0) {
+      assert.equal(action,'InvokeCommand');
+      assert.deepEqual(JSON.parse(args[args.indexOf('--Parameters')+1]),{sha:sha+'.'+env.GITHUB_RUN_ID});
       assert.equal(action,'InvokeCommand');
       return {InvokeId:'t-12345'};
     }
@@ -68,6 +70,7 @@ test('disabled, rerun and stale CI cannot invoke cloud', async () => {
   for (const patch of [{ENABLED:''},{GITHUB_RUN_ATTEMPT:'2'},{PROD_COMMAND:''},{PROD_IMAGE:'public.example/image'}]) {
     await assert.rejects(publish({...env,...patch},check,call),/NOT_ARMED/);
   }
+  await assert.rejects(publish(env,async()=>({sha,ci:'12-2'}),call),/CI_CHANGED/);
   await assert.rejects(publish(env,()=>candidate(context,plan,reader([run],[job],other)),call),/MAIN_MOVED/);
   assert.equal(calls,0);
 });

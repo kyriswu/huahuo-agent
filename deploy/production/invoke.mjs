@@ -19,9 +19,10 @@ export async function publish(env, readCandidate, call = ecs, wait = delay) {
     throw Error('PRODUCTION_NOT_ARMED');
   }
   const { sha, ci } = await readCandidate(env);
+  if (ci !== env.APPROVED_CI) throw Error('CI_CHANGED');
   const { InvokeId: id } = call('InvokeCommand', ['--CommandId', command, '--InstanceId.1', host,
     '--RepeatMode', 'Once', '--ClientToken', 'production-' + component + '-' + run,
-    '--Tag.1.Key', 'source-sha', '--Tag.1.Value', sha, '--Tag.2.Key', 'source-ci', '--Tag.2.Value', ci]);
+    '--Parameters', JSON.stringify({ sha: sha + '.' + run })]);
   if (!/^t-[A-Za-z0-9]{5,80}$/.test(id ?? '')) throw Error('SUBMISSION_UNKNOWN');
 
   const deadline = Date.now() + 85 * 60000;
