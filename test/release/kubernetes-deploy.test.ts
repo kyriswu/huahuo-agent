@@ -29,7 +29,11 @@ if (command === 'apply') {
   const name = basename(filename, '.yaml');
   const manifest = readFileSync(filename, 'utf8');
   assert.equal(manifest.includes('kind: NetworkPolicy'), name === 'policy');
-  assert.equal(manifest.includes('kind: Deployment'), name === 'workload');
+  const deployment = name === 'deployment';
+  assert.equal(manifest.includes('kind: Deployment'), deployment || (name === 'workload' && env.FIXTURE_TARGET === 'test'));
+  const takeover = deployment && env.FIXTURE_PLACEHOLDER === 'true';
+  assert.equal(args.includes('--force-conflicts'), takeover);
+  assert.equal(manifest.includes('resourceVersion: "123"'), takeover);
   assert(args.includes('--server-side'));
   action = (args.includes('--dry-run=server') ? 'dry-' : 'apply-') + name;
 }
@@ -57,6 +61,14 @@ if (command === 'config') {
   }
 } else if (command === 'get') {
   assert(args.includes('deployment/huahuo-agent'));
+  if (args.includes('json')) {
+    const image = 'example.invalid/huahuo-agent:unconfigured';
+    console.log(JSON.stringify({ metadata: { resourceVersion: '123' },
+      spec: { replicas: env.FIXTURE_PLACEHOLDER === 'true' ? 0 : 1, template: { spec: {
+        containers: [{name: 'agent', image}], initContainers: [{name:'preflight', image}],
+      } } } }));
+    process.exit(0);
+  }
   const image = env.FIXTURE_APPLIED_IMAGE || env.FIXTURE_IMAGE;
   console.log(image + '\n' + image);
 } else if (command === 'rollout') {
@@ -98,8 +110,18 @@ function runDeploy({ target = 'test', imageDigest = digest, overrides = {} }: De
 it.each(['test', 'production'])('deploys the %s overlay with policy in place before the workload', target => {
   const { result, calls } = runDeploy({ target });
   expect(result.status, result.stderr).toBe(0);
-  expect(calls).toEqual(['config', 'kustomize', 'dry-policy', 'dry-workload', 'apply-policy', 'apply-workload', 'get', 'rollout', 'get', 'exec', 'get']);
+  const production = target === 'production';
+  expect(calls).toEqual(['config', 'kustomize', ...(production ? ['get'] : []),
+    'dry-policy', 'dry-workload', ...(production ? ['dry-deployment'] : []),
+    'apply-policy', 'apply-workload', ...(production ? ['apply-deployment'] : []),
+    'get', 'rollout', 'get', 'exec', 'get']);
   expect(result.stdout).toContain(`${repository}@${digest}`);
+});
+
+it('takes over only the zero-replica production placeholder at the observed resource version', () => {
+  const { result, calls } = runDeploy({ target: 'production', overrides: { FIXTURE_PLACEHOLDER: 'true' } });
+  expect(result.status, result.stderr).toBe(0);
+  expect(calls.indexOf('dry-deployment')).toBeLessThan(calls.indexOf('apply-policy'));
 });
 
 const invalidInputs: DeployFixture[] = [
