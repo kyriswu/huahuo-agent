@@ -1,8 +1,7 @@
 import { appendFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const repository = 'kyriswu/huahuo-agent';
-const ciPath = '.github/workflows/agent-ci.yml';
+import { REPOSITORY as repository, CI_PATH as ciPath, readReleaseEventContext, verifyCiTrigger } from '../release/release-events.mjs';
 const sha = /^[a-f0-9]{40}$/u;
 const hostLabel = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
 const registryPattern = new RegExp(`^${hostLabel}(?:\\.${hostLabel})*(?::[1-9][0-9]{0,4})?$`, 'u');
@@ -11,7 +10,7 @@ const imageComponent = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/u;
 export async function resolveAgentImageSource(env = process.env, fetchImpl = fetch) {
   const sourceSha = env.AGENT_IMAGE_SOURCE_SHA ?? '';
   if (env.GITHUB_REPOSITORY !== repository || env.GITHUB_REF !== 'refs/heads/main'
-    || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF_PROTECTED !== 'true'
+    || !['workflow_dispatch', 'workflow_run'].includes(env.GITHUB_EVENT_NAME) || env.GITHUB_REF_PROTECTED !== 'true'
     || !sha.test(env.GITHUB_SHA ?? '') || !sha.test(sourceSha)) {
     throw Error('AGENT_IMAGE_SOURCE_NOT_VERIFIED');
   }
@@ -35,12 +34,16 @@ export async function resolveAgentImageSource(env = process.env, fetchImpl = fet
   };
 
   try {
+    const trigger = env.GITHUB_EVENT_NAME === 'workflow_run'
+      ? verifyCiTrigger(await readReleaseEventContext(env), 'test') : null;
+    if (trigger && trigger.head_sha !== sourceSha) throw Error();
     const branch = await read('/branches/test');
     if (branch?.name !== 'test' || branch.protected !== true || branch.commit?.sha !== sourceSha) throw Error();
     const query = new URLSearchParams({ branch: 'test', event: 'push', status: 'success', head_sha: sourceSha, per_page: '10' });
     const result = await read(`/actions/workflows/agent-ci.yml/runs?${query}`);
     if (!Array.isArray(result?.workflow_runs) || !result.workflow_runs.some(run =>
-      run?.head_sha === sourceSha && run.head_branch === 'test' && run.event === 'push'
+      (!trigger || (run?.id === trigger.id && run.run_attempt === trigger.run_attempt))
+      && run?.head_sha === sourceSha && run.head_branch === 'test' && run.event === 'push'
       && run.status === 'completed' && run.conclusion === 'success' && run.path === ciPath
       && run.head_repository?.full_name === repository)) throw Error();
   } catch {

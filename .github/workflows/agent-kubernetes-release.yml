@@ -1,6 +1,10 @@
 name: Agent Kubernetes release
 
 on:
+  workflow_run:
+    workflows: [Agent CI]
+    types: [completed]
+    branches: [test]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -23,7 +27,10 @@ jobs:
     if: >-
       github.repository == 'kyriswu/huahuo-agent' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'test' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
@@ -33,7 +40,7 @@ jobs:
         id: inputs
         shell: bash
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.source_sha }}
           IMAGE_REPOSITORY: ${{ vars.AGENT_IMAGE_REPOSITORY }}
         run: |
           if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -81,7 +88,7 @@ jobs:
         id: candidate
         shell: bash
         env:
-          AGENT_IMAGE_SOURCE_SHA: ${{ inputs.source_sha }}
+          AGENT_IMAGE_SOURCE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.source_sha }}
           AGENT_IMAGE_REPOSITORY: ${{ needs.validate-input.outputs.image_repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -114,7 +121,7 @@ jobs:
       - name: Run the fixed node01 build and test rollout command
         id: publish
         env:
-          AGENT_RELEASE_MODE: ${{ inputs.build_only && 'build-only' || 'release' }}
+          AGENT_RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.build_only && 'build-only' || 'release' }}
           SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
           AGENT_IMAGE_REPOSITORY: ${{ steps.candidate.outputs.image_repository }}
         run: node scripts/kubernetes/invoke-agent-cloud-build.mjs
@@ -124,7 +131,7 @@ jobs:
           SOURCE_SHA: ${{ steps.candidate.outputs.source_sha }}
           IMAGE_REPOSITORY: ${{ steps.candidate.outputs.image_repository }}
           IMAGE_DIGEST: ${{ steps.publish.outputs.image_digest }}
-          BUILD_ONLY: ${{ inputs.build_only }}
+          BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.build_only }}
         run: |
           printf '## Agent image\n\n- Source commit `%s`\n- Platform `linux/arm64`\n- Image `%s@%s`\n' \
             "$SOURCE_SHA" "$IMAGE_REPOSITORY" "$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"

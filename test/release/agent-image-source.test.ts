@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 // @ts-expect-error Image workflow verification uses dependency-free JavaScript.
 import { resolveAgentImageSource } from '../../scripts/kubernetes/agent-image-source.mjs';
 
@@ -25,7 +28,7 @@ function github({ head = source, protectedBranch = true, event = 'push', conclus
     if (pathname.endsWith('/actions/workflows/agent-ci.yml/runs')) {
       expect(searchParams.get('head_sha')).toBe(source);
       return Response.json({ workflow_runs: [{
-        head_sha: source, head_branch: 'test', event, status: 'completed', conclusion,
+        id: 42, run_attempt: 1, head_sha: source, head_branch: 'test', event, status: 'completed', conclusion,
         path: '.github/workflows/agent-ci.yml', head_repository: { full_name: repository },
       }] });
     }
@@ -34,6 +37,27 @@ function github({ head = source, protectedBranch = true, event = 'push', conclus
 }
 
 describe('Agent image source verification', () => {
+  it('accepts only the exact successful test push and attempt for automatic rollout', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-ci-'));
+    const path = join(dir, 'event.json');
+    const automatic = { ...env, GITHUB_EVENT_NAME: 'workflow_run', GITHUB_EVENT_PATH: path };
+    const trigger = { id: 42, run_attempt: 1, head_sha: source, head_branch: 'test', event: 'push',
+      status: 'completed', conclusion: 'success', path: '.github/workflows/agent-ci.yml',
+      head_repository: { full_name: repository } };
+    try {
+      writeFileSync(path, JSON.stringify({ workflow_run: trigger }));
+      expect((await resolveAgentImageSource(automatic, github())).source_sha).toBe(source);
+      await expect(resolveAgentImageSource(automatic, github({ head: main }))).rejects.toThrow(/NOT_VERIFIED/u);
+      for (const patch of [{ id: 43 }, { run_attempt: 2 }, { head_sha: main }, { head_branch: 'main' },
+        { event: 'pull_request' }, { conclusion: 'failure' }, { head_repository: { full_name: 'fork/repo' } }]) {
+        writeFileSync(path, JSON.stringify({ workflow_run: { ...trigger, ...patch } }));
+        await expect(resolveAgentImageSource(automatic, github())).rejects.toThrow(/NOT_VERIFIED/u);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('selects the checked protected test SHA and configured ACR repository', async () => {
     const verified = await resolveAgentImageSource(env, github());
     expect(verified).toEqual({

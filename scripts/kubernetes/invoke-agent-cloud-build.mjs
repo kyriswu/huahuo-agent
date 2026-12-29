@@ -45,7 +45,7 @@ export async function verifyCloudBuildOidc(env = process.env, fetchImpl = fetch)
 
   try {
     if (env.GITHUB_REPOSITORY !== repository || env.GITHUB_REF !== 'refs/heads/main'
-      || env.GITHUB_REF_PROTECTED !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
+      || env.GITHUB_REF_PROTECTED !== 'true' || !['workflow_dispatch', 'workflow_run'].includes(env.GITHUB_EVENT_NAME)
       || !shaPattern.test(env.GITHUB_SHA ?? '') || !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) throw Error();
     const url = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
     if (url.protocol !== 'https:' || !url.hostname.endsWith('.actions.githubusercontent.com')

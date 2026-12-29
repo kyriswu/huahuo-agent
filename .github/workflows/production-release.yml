@@ -16,6 +16,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 jobs:
   candidate:
@@ -29,6 +30,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       ci: ${{ steps.check.outputs.ci }}
+      publish: ${{ steps.check.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -51,7 +53,8 @@ jobs:
     needs: candidate
     if: >-
       vars.PRODUCTION_RELEASE_ENABLED == 'true' && github.run_attempt == 1 &&
-      (github.event_name == 'workflow_run' || inputs.operation == 'release')
+      ((github.event_name == 'workflow_run' && needs.candidate.outputs.publish == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.operation == 'release'))
     environment: production
     concurrency:
       group: production-agent

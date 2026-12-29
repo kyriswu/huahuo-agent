@@ -1,6 +1,6 @@
 # 花火 Agent Kubernetes 发布
 
-线上使用阿里云 ACR 和 Kubernetes。手动触发测试发布时，流程先推送镜像到 ACR，再按返回的摘要更新 Deployment。代码合并只触发 CI 和现有的只读发布检查。
+线上使用阿里云 ACR 和 Kubernetes。test push CI 成功后自动发布测试环境，流程先推送镜像到 ACR，再按返回的摘要更新 Deployment。
 
 ## 接入已有集群
 
@@ -33,7 +33,7 @@ Agent Pod 带 `huahuo.io/api-trusted=true`，符合现有 Server K3s 模板的 A
 
 测试发布使用阿里云账号 `1472289886746775` 的 ACK 和 ACR。工作流须先进入受保护的 `main`，并配置相应的 GitHub Environment 与云端权限。
 
-1. 在受保护的 `main` 手动运行 **Agent Kubernetes release**，在 `source_sha` 填入当前 `test` 的完整提交 SHA。流程核对同一 SHA 的成功 push CI，按 SHA 打包并推送到 ACR。
+1. **Agent Kubernetes release** 在受保护的 `main` 上运行，自动核对触发它的成功 test push CI、运行次数和当前 `test` 头，按该 SHA 打包并推送到 ACR。手动恢复或只构建时，在 `source_sha` 填入当前 `test` 的完整提交 SHA。
 2. 测试部署自动使用这次推送返回的 `sha256:...`。流程先做 Kubernetes 服务端 dry-run，再应用 NetworkPolicy 和工作负载，等待滚动更新，核对容器镜像并验证进程健康和匿名 API 401。记录 Actions 摘要中的源码 SHA、平台和镜像摘要。
 3. 验证测试环境的网关路径、Studio、持久化和业务链路。生产保留现有的发布就绪检查与审批。
 
@@ -128,6 +128,6 @@ rm -f -- "$local_kubeconfig"
 
 ## 正式 Agent
 
-主线 CI 通过后，`production-release.yml` 只在启用 `PRODUCTION_RELEASE_ENABLED` 和 Owner 审批后调用正式云助手命令。手动预览只查候选。正式环境使用独立的 `PROD_INSTANCE`、`PROD_COMMAND`、`PROD_IMAGE`、`PROD_ROLE_ARN` 与 `PROD_OIDC_ARN`。命令将唯一参数 `sha` 传给受审的 `deploy/production/run-control.sh`，格式为完整主线 SHA 和运行 ID，以点连接。正式宿主的 `production.env` 提供正式实例、集群、私网入口、ACR 实例与 Server 仓库，供同一发布机使用。
+主线 CI 通过后，`production-release.yml` 生成摘要。只有 Owner 在 Harness 选择「合并并发布」且合并提交、父提交和 PR 相符，才自动申请正式审批。手动预览只查候选，手动发布需明确选择 `release`。两条发布路径都要求启用 `PRODUCTION_RELEASE_ENABLED` 和 Owner 审批。正式环境使用独立的 `PROD_INSTANCE`、`PROD_COMMAND`、`PROD_IMAGE`、`PROD_ROLE_ARN` 与 `PROD_OIDC_ARN`。命令将唯一参数 `sha` 传给受审的 `deploy/production/run-control.sh`，格式为完整主线 SHA 和运行 ID，以点连接。正式宿主的 `production.env` 提供正式实例、集群、私网入口、ACR 实例与 Server 仓库，供同一发布机使用。
 
 集群管理员先在 `ns-applications` 配置 `huahuo-agent-production-release`、业务账号、Service、NetworkPolicy 和零副本 Deployment。正式 Secret 使用独立的 Agent 库和模型配置。`huahuo-db-ca` 挂载正式数据库 CA，启用 `MASTRA_POSTGRES_SSL`。Server API 就绪后再发 Agent。发布控制再次核对当前 main、审批作业和归档树，使用短期凭据构建 ARM64 镜像，按摘要更新并验证内网健康与匿名拒绝。失败时先核实实际工作负载、镜像和回执。
