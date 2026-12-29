@@ -301,7 +301,7 @@ describe('Mastra runtime compatibility', () => {
     const code = jointQuestion
       ? '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.free_create>0 && d.bySource.ai_chat>0).map(d=>d.date)}'
       : '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.recorder_card>=3 && d.bySource.free_create===0).map(d=>d.date)}';
-    const args = { days: 7, ...(analysis ? {code} : {}), ...(!analysis && { responseMode: encouragement ? 'report_and_followup' : 'report' }) };
+    const args = { days: 7, ...(analysis ? {code} : {}), ...(!analysis && { delivery: encouragement ? {kind: 'statistics_and_copy', text: '继续记录。'} : {kind: 'statistics'} }) };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url.endsWith('/internal/v1/content-assets/activity')) {
@@ -324,15 +324,15 @@ describe('Mastra runtime compatibility', () => {
       if (requests.length > 2 && (!fail || body.messages.at(-1)?.role === 'tool'))
         return chatResponse(body, { role: 'assistant', content: 'UNVERIFIED_TOTAL' }, 'stop');
       if (fail) return chatResponse(body, { role: 'assistant', tool_calls: [
-        {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({days:7, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
+        {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({...args, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
       ] }, 'tool_calls');
       if (body.messages.at(-1)?.role === 'tool') {
         const marker = JSON.stringify(body.messages.filter(m => m.role === 'system')).match(/\[\[result:[a-f0-9]+\]\]/u)?.[0];
-        return chatResponse(body, { role: 'assistant', content: analysis ? '统计完成' : marker + '\n继续记录。' }, 'stop', !analysis);
+        return chatResponse(body, { role: 'assistant', content: analysis ? '统计完成' : encouragement ? '继续记录。' : marker + '\n继续记录。' }, 'stop', !analysis);
       }
       return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-1', type:'function', function:{name, arguments:JSON.stringify(args)}},
-        {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7}'}},
+        {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7,"delivery":{"kind":"statistics"}}'}},
       ] }, 'tool_calls');
     }));
     const api = await createHonoServer(runtime);
