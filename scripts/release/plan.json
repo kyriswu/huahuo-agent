@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-shared-egress",
-  "baseRevision": "7519b0d607ec2704e8f44f3209fbaf6e19df529b",
+  "id": "20261229-history-recall",
+  "baseRevision": "54c002747a2990410b7c95a33cd656d481520915",
   "services": [
     "agent"
   ],
@@ -16,9 +16,7 @@
       "package.json",
       "pnpm-lock.yaml",
       ".env.example",
-      "Dockerfile",
-      "scripts/release/egress.mjs",
-      "scripts/release/kubernetes-preflight.mjs"
+      "Dockerfile"
     ],
     "changes": []
   },
