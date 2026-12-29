@@ -1,6 +1,6 @@
 # HuoX 个人资产统计
 
-Server 先提供 `POST /internal/v1/content-assets/activity`，沿用会话或已认领的聊天派发身份。Agent 只在普通个人统计回合开放能力。附件、选中资产、继承材料、私人课题和点选专员的回合不开放这两个工具。每个 HuoX 运行共享一次读取预算，执行前复核身份、消息和运行编号。
+Server 先提供 `POST /internal/v1/content-assets/activity`，沿用会话或已认领的聊天派发身份。Agent 只在普通个人统计回合开放能力。本轮附件、选中资产、私人课题和点选专员的回合不开放这两个工具。普通历史引用可继续回读，用户明确查询本人统计时可以使用统计工具。每个 HuoX 运行共享一次读取预算，执行前复核身份、消息和运行编号。
 
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Server 先提供 `POST /internal/v1/content-assets/activity`，沿用会话或�
 
 ## 单条录音进度
 
-HuoX 在引用一条录音并询问处理进度时调用 `getRecordingStatus`。工具无需参数，由服务端校验资产归属。使用现有 `assetReference`，续问沿用当前会话中唯一可确定的录音引用，每轮只读一次。未指定录音时请用户引用一条。查询不依赖资产正文，转写前即可使用。
+HuoX 在引用一条录音并询问处理进度时调用 `getRecordingStatus`。工具无需参数，由服务端校验资产归属。使用现有 `assetReference`，续问沿用上一轮实际查询的有效引用，或当前会话中唯一可确定的录音引用，每轮只读一次。未指定录音时请用户引用一条。查询不依赖资产正文，转写前即可使用。
 
 部署时先提供 Server 内部接口 `POST /internal/v1/content-assets/recording-status`。HuoX 根据阶段回答，失败时按服务端结果说明是否可重试。该工具独立于统计开关，无启动和重试操作。
 

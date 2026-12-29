@@ -33,9 +33,11 @@ function supportedQuestion(text: string) {
 }
 
 function allowed(context: RequestContext | undefined, user: MastraDBMessage | undefined) {
-  if (!mastraConfig.activityEnabled || !user || !context || chatMaterialTurn.getStore()) return false;
+  if (!mastraConfig.activityEnabled || !user || !context) return false;
+  const turn = chatMaterialTurn.getStore();
+  if (turn && (!turn.inherited || turn.privateInquiry || turn.recording)) return false;
   const meta = user.content.metadata;
-  if (meta?.attachments || meta?.assetReference || meta?.materialSourceMessageId || meta?.materialPrivateInquiry ||
+  if (meta?.attachments || meta?.assetReference || meta?.materialPrivateInquiry ||
     user.content.parts.some(part => part.type !== 'text')) return false;
   const text = userMessageText(user);
   if (selectedSpecialist(text) || /^所选能力[：:]/u.test(text) || !supportedQuestion(text)) return false;

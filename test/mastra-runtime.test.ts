@@ -323,7 +323,10 @@ describe('Mastra runtime compatibility', () => {
       if (fail) return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({days:7, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
       ] }, 'tool_calls');
-      if (body.messages.at(-1)?.role === 'tool') return chatResponse(body, { role: 'assistant', content: '统计完成' }, 'stop');
+      if (body.messages.at(-1)?.role === 'tool') {
+        const marker = JSON.stringify(body.messages.filter(m => m.role === 'system')).match(/\[\[result:[a-f0-9]+\]\]/u)?.[0];
+        return chatResponse(body, { role: 'assistant', content: analysis ? '统计完成' : marker + '\n继续记录。' }, 'stop', !analysis);
+      }
       return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-1', type:'function', function:{name, arguments:JSON.stringify(args)}},
         {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7}'}},
@@ -375,7 +378,14 @@ describe('Mastra runtime compatibility', () => {
         if (analysis) {
           expect(value).toContain('2026-12-17');
           expect(value).toContain(jointQuestion ? '自由创作 1 条，聊天沉淀 2 条' : '录音卡 5 条');
-        } else expect(value).toContain('录音卡 5 条');
+        } else {
+          expect(value).toContain('录音卡 5 条');
+          const text = value.startsWith('data:') ? value.split('\n').filter(line => line.startsWith('data: {'))
+            .map(line => JSON.parse(line.slice(6))).filter(part => part.type === 'text-delta')
+            .map(part => part.payload.text).join('') : value;
+          expect(text).toContain('继续记录。');
+          expect(value).not.toContain('[[result:');
+        }
         expect(value).not.toContain('PRIVATE_SCRIPT');
         expect(value).not.toContain('external_readDailyCounts');
         expect(value).not.toContain('bySource');
@@ -983,7 +993,8 @@ describe('Mastra runtime compatibility', () => {
         const frames = wire.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)) as ChunkType);
         const delegated = frames.flatMap(chunk => chunk.type === 'tool-call' && chunk.payload.toolName.startsWith('agent-')
           ? [chunk.payload.toolName] : []);
-        return { runId, wire, delegated };
+        const displayed = frames.flatMap(chunk => chunk.type === 'text-delta' ? [chunk.payload.text] : []).join('');
+        return { runId, wire, delegated, displayed };
       };
       for (const [label, id] of Object.entries(labels)) {
         const thread = randomUUID(), before = parentRequests.length;
@@ -1103,7 +1114,9 @@ describe('Mastra runtime compatibility', () => {
           if (withSource) await send(fresh, '总结这份资料', user, undefined, assetId);
           const start = parentRequests.length;
           const text = explicit ? '所选能力：个人课题探索\n探索长期课题' : '自动开始探索个人课题';
-          expect((await send(fresh, text)).delegated).toEqual(['agent-personal-inquiry']);
+          const turn = await send(fresh, text);
+          expect(turn.delegated).toEqual(['agent-personal-inquiry']);
+          expect(turn.displayed).toBe('专业交付_personal-inquiry：候选一、候选二');
           const round = parentRequests.slice(start);
           expect(round).toHaveLength(2);
           expect(JSON.stringify(round[1]!.messages)).toContain('专业交付_personal-inquiry');

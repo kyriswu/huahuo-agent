@@ -8,7 +8,7 @@ import { attachmentPointerSchema, ChatAttachmentClient, fileReadResultSchema,
 import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.ts';
 import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
-import { materialLabelsIn, recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
+import { materialLabelsIn, recentDelegationTurn, isShortContinuation, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
 import { asksRecordingStatus, recordingToolName } from '../tools/recording-status.js';
 
 const pointersSchema = z.array(attachmentPointerSchema.strip()).min(1).max(9);
@@ -57,7 +57,7 @@ type MaterialSource = {
   privateInquiry: boolean;
 };
 
-async function inheritedSources(memory: Memory, threadId: string, userId: string) {
+async function inheritedSources(memory: Memory, threadId: string, userId: string, userText: string) {
   const { messages } = await memory.recall({
     resourceId: userId, threadId, perPage: false, includeTotal: false, orderBy: { field: 'createdAt', direction: 'ASC' },
   });
@@ -65,10 +65,15 @@ async function inheritedSources(memory: Memory, threadId: string, userId: string
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   const sources: MaterialSource[] = [];
   let sourceTurn = 0;
+  let previousSourceId: string | undefined;
   let previousQuery = false;
+  let previousInquiry = false;
   for (const message of history) {
     if (message.role === 'user') {
       sourceTurn++;
+      const sourceId = message.content.metadata?.materialSourceMessageId;
+      previousSourceId = typeof sourceId === 'string' ? sourceId : message.id;
+      previousInquiry = false;
       previousQuery = false;
       const asset = historyAssetSchema.safeParse(message.content.metadata?.assetReference);
       const pointers = historyAttachments(message);
@@ -78,6 +83,7 @@ async function inheritedSources(memory: Memory, threadId: string, userId: string
     } else if (message.role === 'assistant') {
       const prompts = recentDelegationTurn([message]).calls.get('agent-personal-inquiry');
       if (prompts) {
+        previousInquiry = true;
         const labels = prompts.flatMap(materialLabelsIn);
         // A later inquiry can refer to an older source, or to none at all.
         // Never transfer that scope to the most recent unrelated upload.
@@ -92,7 +98,10 @@ async function inheritedSources(memory: Memory, threadId: string, userId: string
   }
   // A private handoff never puts those pointers in a shared material catalog.
   const latest = sources.at(-1);
-  return { sources: latest?.privateInquiry ? [latest] : sources.filter(item => !item.privateInquiry), previousQuery };
+  const selected = selectedSpecialist(userText);
+  const inquiry = selected === 'agent-personal-inquiry' || (!selected && previousInquiry && isShortContinuation(userText));
+  const visible = latest?.privateInquiry && inquiry ? [latest] : sources.filter(source => !source.privateInquiry);
+  return { sources: visible, previousQuery: previousQuery && previousSourceId === visible.at(-1)?.messageId };
 }
 
 // A manifest can be shared by parallel reads of this one resource during this turn only.
@@ -162,7 +171,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     const asset = parsedAsset.data;
     const pointers = parsedFiles.data ?? [];
     const { sources, previousQuery } = !explicit && thread
-      ? await inheritedSources(memory, threadId, userId)
+      ? await inheritedSources(memory, threadId, userId, userText)
       : { sources: explicit ? [{ messageId: message.id!, asset, pointers, privateInquiry: false }] : [], previousQuery: false };
     const latest: MaterialSource | undefined = sources.at(-1);
     if (!latest) return next();
@@ -201,7 +210,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     // Status is available before transcription. Never guess which of several
     // assets to query, or load the body to establish whether it is ready.
     if (latest.asset && !latest.pointers.length && !privateInquiry
-        && sources.every(source => source.asset?.contentAssetId === latest.asset?.contentAssetId)
+        && (previousQuery || sources.every(source => source.asset?.contentAssetId === latest.asset?.contentAssetId))
         && asksRecordingStatus(userText, { continuedRecording: previousQuery })) {
       turn.recording = { contentAssetId: latest.asset.contentAssetId, userId };
       if (explicit) turn.assetReference = asset;

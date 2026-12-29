@@ -63,7 +63,7 @@ it.each([
   expect(ask(prompt, { materialPrivateInquiry: true })).toEqual([]);
   for (const inherited of [true, false]) {
     expect(chatMaterialTurn.run({ inherited, userText: prompt, documents: [], images: [] },
-      () => ask(prompt))).toEqual([]);
+      () => ask(prompt))).toEqual(inherited ? expected : []);
   }
   applyTrustedIdentity(context, { ...identity, userId: randomUUID() });
   expect(ask(prompt)).toEqual([]);
