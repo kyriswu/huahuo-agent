@@ -44,6 +44,7 @@ jobs:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
         run: node deploy/production/gate.mjs
       - name: Reject a disabled manual release
         if: inputs.operation == 'release' && vars.PRODUCTION_RELEASE_ENABLED != 'true'
@@ -53,8 +54,7 @@ jobs:
     needs: candidate
     if: >-
       vars.PRODUCTION_RELEASE_ENABLED == 'true' && github.run_attempt == 1 &&
-      ((github.event_name == 'workflow_run' && needs.candidate.outputs.publish == 'true') ||
-       (github.event_name == 'workflow_dispatch' && inputs.operation == 'release'))
+      needs.candidate.outputs.publish == 'true'
     environment: production
     concurrency:
       group: production-agent
@@ -88,7 +88,7 @@ jobs:
         run: |
           [[ "$ENABLED" == true && "$ROLE" =~ ^acs:ram::([0-9]+):role/huahuo-agent-production-release$ ]]
           [[ "$PROVIDER" == "acs:ram::${BASH_REMATCH[1]}:oidc-provider/github-actions" ]]
-          node deploy/production/gate.mjs
+          node deploy/production/gate.mjs --verify
       - name: Install checksum-pinned cloud CLI
         run: |
           install -d "$RUNNER_TEMP/aliyun-cli"

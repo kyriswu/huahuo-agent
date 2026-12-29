@@ -1,10 +1,6 @@
-name: Main release readiness
+name: 手动核验 Agent 审批
 
 on:
-  workflow_run:
-    workflows: [Agent CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       verify_approval:
@@ -22,16 +18,9 @@ concurrency:
 
 jobs:
   prepare:
-    if: >-
-      github.repository == 'kyriswu/huahuo-agent' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == 'kyriswu/huahuo-agent'))
+    if: github.repository == 'kyriswu/huahuo-agent' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      prepared: ${{ steps.prepare.outputs.prepared }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,15 +30,14 @@ jobs:
         with:
           node-version: '26.11.0'
           package-manager-cache: false
-      - name: Verify exact main CI and prepare release summary
-        id: prepare
+      - name: 核对当前 main 候选
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release/main-release-readiness.mjs
+        run: node deploy/production/gate.mjs
   verify-production-approval:
     name: Verify production approval gate (no deployment)
     needs: prepare
-    if: github.event_name == 'workflow_dispatch' && inputs.verify_approval && needs.prepare.outputs.prepared == 'true'
+    if: inputs.verify_approval && needs.prepare.result == 'success'
     environment:
       name: production
       deployment: false
@@ -58,4 +46,4 @@ jobs:
     permissions: {}
     steps:
       - name: Record approval-gate verification without server access
-        run: echo 'Production approval gate passed. Production is not connected; no deployment executed.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '手动审批核验通过，本次演练未执行部署。' >> "$GITHUB_STEP_SUMMARY"
