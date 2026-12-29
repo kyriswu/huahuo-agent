@@ -124,3 +124,10 @@ rm -f -- "$local_kubeconfig"
 ```
 
 本地 overlay 跟随开发机架构，只运行一个 API-only Pod，内存存储，请求 50m CPU 和 192 MiB 内存。无线上 Secret 或数据库，禁用指标和外连。镜像通过本机导入，Pod 不访问镜像仓库。 [k3d 单节点参数](https://k3d.io/stable/usage/commands/k3d_cluster_create/)
+
+
+## 正式 Agent
+
+主线 CI 通过后，`production-release.yml` 只在启用 `PRODUCTION_RELEASE_ENABLED` 和 Owner 审批后调用正式云助手命令。手动预览只查候选。正式环境使用独立的 `PROD_INSTANCE`、`PROD_COMMAND`、`PROD_IMAGE`、`PROD_ROLE_ARN` 与 `PROD_OIDC_ARN`。命令将唯一参数 `sha` 传给受审的 `deploy/production/run-control.sh`，格式为完整主线 SHA 和运行 ID，以点连接。正式宿主的 `production.env` 提供正式实例、集群、私网入口、ACR 实例与 Server 仓库，供同一发布机使用。
+
+集群管理员先在 `ns-applications` 配置 `huahuo-agent-production-release`、业务账号、Service、NetworkPolicy 和零副本 Deployment。正式 Secret 使用独立的 Agent 库和模型配置。`huahuo-db-ca` 挂载正式数据库 CA，启用 `MASTRA_POSTGRES_SSL`。Server API 就绪后再发 Agent。发布控制再次核对当前 main、审批作业和归档树，使用短期凭据构建 ARM64 镜像，按摘要更新并验证内网健康与匿名拒绝。失败时先核实实际工作负载、镜像和回执。

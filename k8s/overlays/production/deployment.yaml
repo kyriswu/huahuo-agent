@@ -15,8 +15,18 @@ spec:
               value: production
       containers:
         - name: agent
+          volumeMounts:
+            - name: db-ca
+              mountPath: /app/certs
+              readOnly: true
           env:
+            - name: NODE_EXTRA_CA_CERTS
+              value: /app/certs/ca.pem
             - name: APP_ENV
               value: production
             - name: HUAHUO_STUDIO_AUTH_ENABLED
               value: "false"
+      volumes:
+        - name: db-ca
+          configMap:
+            name: huahuo-db-ca

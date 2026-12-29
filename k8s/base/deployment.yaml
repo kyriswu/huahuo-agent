@@ -84,8 +84,6 @@ spec:
               value: 0.0.0.0
             - name: METRICS_PORT
               value: "9464"
-            - name: HUAHUO_POD_DRAIN_TIMEOUT_MS
-              value: "270000"
             - name: HOME
               value: /tmp
           ports:
@@ -100,13 +98,9 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 2
             failureThreshold: 30
-          lifecycle:
-            preStop:
-              exec:
-                command: ["node", "/app/release/pod-drain.mjs"]
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: /health
               port: http
             periodSeconds: 5
             timeoutSeconds: 2

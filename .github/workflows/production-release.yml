@@ -1,0 +1,107 @@
+name: 正式发布 · agent
+on:
+  workflow_run:
+    workflows: [Agent CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 预览或提交正式审批
+        required: true
+        type: choice
+        default: preview
+        options: [preview, release]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'kyriswu/huahuo-agent' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ci: ${{ steps.check.outputs.ci }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26.11.0'
+          package-manager-cache: false
+      - run: node --test deploy/production/release.test.mjs
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node deploy/production/gate.mjs
+      - name: Reject a disabled manual release
+        if: inputs.operation == 'release' && vars.PRODUCTION_RELEASE_ENABLED != 'true'
+        run: exit 1
+
+  release:
+    needs: candidate
+    if: >-
+      vars.PRODUCTION_RELEASE_ENABLED == 'true' && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_run' || inputs.operation == 'release')
+    environment: production
+    concurrency:
+      group: production-agent
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    env:
+      APPROVED_CI: ${{ needs.candidate.outputs.ci }}
+      ENABLED: ${{ vars.PRODUCTION_RELEASE_ENABLED }}
+      PROD_INSTANCE: ${{ vars.PROD_INSTANCE }}
+      PROD_COMMAND: ${{ vars.PROD_COMMAND }}
+      PROD_IMAGE: ${{ vars.PROD_IMAGE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26.11.0'
+          package-manager-cache: false
+      - name: Recheck main and approved CI attempt before OIDC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROLE: ${{ vars.PROD_ROLE_ARN }}
+          PROVIDER: ${{ vars.PROD_OIDC_ARN }}
+        run: |
+          [[ "$ENABLED" == true && "$ROLE" =~ ^acs:ram::([0-9]+):role/huahuo-agent-production-release$ ]]
+          [[ "$PROVIDER" == "acs:ram::${BASH_REMATCH[1]}:oidc-provider/github-actions" ]]
+          node deploy/production/gate.mjs
+      - name: Install checksum-pinned cloud CLI
+        run: |
+          install -d "$RUNNER_TEMP/aliyun-cli"
+          cd "$RUNNER_TEMP/aliyun-cli"
+          curl -fsSL --max-time 60 -o cli.tgz https://github.com/aliyun/aliyun-cli/releases/download/v3.5.3/aliyun-cli-linux-3.5.3-amd64.tgz
+          echo 'defcbc01a28c9bbb27706fd53473020175a96886186df176dfa934ab6661fbde  cli.tgz' | sha256sum --check --status
+          tar -xzf cli.tgz aliyun
+          echo "$PWD" >> "$GITHUB_PATH"
+      - uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6
+        with:
+          oidc-provider-arn: ${{ vars.PROD_OIDC_ARN }}
+          role-to-assume: ${{ vars.PROD_ROLE_ARN }}
+          audience: sts.aliyuncs.com
+          role-session-expiration: 7200
+          role-session-name: gha-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify main again, invoke fixed command once and check receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node deploy/production/invoke.mjs
