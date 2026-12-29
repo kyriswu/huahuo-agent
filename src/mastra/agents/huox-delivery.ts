@@ -103,8 +103,11 @@ export function createHuoxDelivery() {
         const input = messageList.get.input.db().filter(message => message.role === 'user').at(-1);
         const request = input && userMessageText(input);
         // A long series of direct handoffs can bias the next routing call.
-        // An explicit request for the supervisor takes precedence over its opt-in.
-        state.needsSupervisor = request && /主\s*(?:Agent|智能体|助手|编)|HuoX|[你您](?:再|亲自|自己)/iu.test(request);
+        // Keep the supervisor if the user assigns it work or names another tool.
+        state.needsSupervisor = request && (
+          /主\s*(?:Agent|智能体|助手|编)|HuoX|由[你您]|[你您](?:再|亲自|自己)/iu.test(request) ||
+          Object.keys(args.tools ?? {}).some(name => !name.startsWith('agent-') && request.includes(name))
+        );
         const match = request && /(?:恢复|还原|找回|照抄|复制)[^\n。！？]{0,12}第([1-9]\d*|一)轮/u.exec(request);
         restoreTurn = match ? (match[1] === '一' ? 1 : Number(match[1])) : undefined;
       }

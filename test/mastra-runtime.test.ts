@@ -742,6 +742,12 @@ describe('Mastra runtime compatibility', () => {
       if (userText.includes('测交付')) {
         if (!results.length) return chatResponse(body, plan(['agent-marketing'], userText.includes('直出')), 'tool_calls');
         if (userText.includes('核算')) return say(body, markerFor(marketing) + '\n核算结果：185');
+        if (userText.includes('requestTaskInput')) {
+          if (results.length === 1) return chatResponse(body, { role: 'assistant', tool_calls: [{
+            id: randomUUID(), type: 'function', function: { name: 'requestTaskInput', arguments: '{"task":"把英文翻译成日语"}' },
+          }] }, 'tool_calls');
+          return say(body, markerFor(marketing) + '\n请发英文。');
+        }
         if (userText.includes('重复前缀')) return say(body, markerFor(marketing).replace('draft:', 'draft:draft:'));
         return say(body, userText.includes('主改') ? '主编另存的版本' : markerFor(marketing));
       }
@@ -862,6 +868,9 @@ describe('Mastra runtime compatibility', () => {
       expect(JSON.stringify(author)).not.toContain('直接交付');
       const withFollowUp = await send(randomUUID(), '所选能力：获客引流\n测交付 直出后主 Agent 单独核算 128 加 57');
       expect(visible(withFollowUp.wire)).toBe(marketing + '\n核算结果：185');
+      const withTool = await send(randomUUID(), '测交付 直出后调用 requestTaskInput 记录翻译任务');
+      expect(frames(withTool.wire).some(part => part.type === 'tool-result' && part.payload.toolName === 'requestTaskInput')).toBe(true);
+      expect(visible(withTool.wire)).toBe(marketing + '\n请发英文。');
       expect(await revise('主改')).toBe('主编另存的版本');
       expect(handoffs.at(-1)).toBe('完成本轮任务');
       expect(await revise('续写')).toBe(marketing);
