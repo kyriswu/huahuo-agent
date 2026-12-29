@@ -389,6 +389,7 @@ describe('Mastra runtime compatibility', () => {
           expect(text.includes('继续记录。')).toBe(encouragement);
           expect(text).toContain(`录音卡 5 条（有新增的创建日 ${spread ? 5 : 1} 天）`);
           if (spread) expect(text).toContain('日期差最短 1 天、最长 3 天');
+          else expect(text).toContain('创建日期为 2026-12-17');
           expect(value).not.toContain('[[result:');
         }
         expect(value).not.toContain('PRIVATE_SCRIPT');

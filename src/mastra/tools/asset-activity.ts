@@ -204,11 +204,12 @@ function requestedCounts(question: string, { summary, activeDays, daily }: Retur
     const active = all ? activeDays.total : days[label];
     const line = all ? `共新增 ${count} 条资产` : `${label} ${count} 条`;
     const reported = line + `（有新增的创建日 ${active} 天）。`;
-    if (!active || active < 2) return reported;
+    if (!active) return reported;
     const indices = daily.flatMap((day, index) => (all ? day.total : labeledCounts(day)[label]!) > 0 ? [index] : []);
+    if (indices.length === 1) return reported + `创建日期为 ${daily[indices[0]!]!.date}。`;
     const gaps = indices.slice(1).map((day, index) => day - indices[index]!);
     const min = Math.min(...gaps), max = Math.max(...gaps);
-    return reported + (min === max ? `相邻创建日的日期差为 ${min} 天。`
+    return reported + (min === max ? `相邻创建日的日期差最短、最长均为 ${min} 天。`
       : `相邻创建日的间隔不固定，日期差最短 ${min} 天、最长 ${max} 天。`);
   });
   return scopeText(summary) + '\n\n' + lines.join('\n');
