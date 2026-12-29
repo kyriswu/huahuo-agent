@@ -2,13 +2,11 @@
 
 Standalone Mastra + TypeScript Agent Server for the Huahuo system.
 
-The first phase keeps the official-style example agent, workflow, and tool as a
-smoke-test harness. Huahuo business integrations belong under
-`src/extensions/huahuo/`.
+Huahuo business integrations belong under `src/extensions/huahuo/`.
 
-The registered `huox` (HuoX) is the primary business-agent entry point. The
-`weather-agent` remains available as the deterministic smoke-test harness;
-future Huahuo tools should be attached to the primary agent through application
+The registered `huox` (HuoX) is the primary business-agent entry point.
+The `weather-agent` and its tool serve as the deterministic smoke-test harness.
+Future Huahuo tools should be attached to the primary agent through application
 services.
 
 ## Deep positioning

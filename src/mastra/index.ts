@@ -8,7 +8,6 @@ import { deepPositioningAgent } from './agents/deep-positioning.ts';
 import { creativeAgents } from './agents/creative-agents.ts';
 import { mastraConfig } from './config.ts';
 import { chatgptOpenAIGateway } from './gateways/chatgpt-openai-gateway.ts';
-import { weatherWorkflow } from './workflows/weather-workflow.ts';
 import { createAiTemplateRoute } from './routes/ai-templates.ts';
 import { createAssetGraphRoute } from './routes/asset-graph.ts';
 import { createChatAssetReferenceMiddleware } from './routes/chat-asset-reference.ts';
@@ -81,7 +80,6 @@ export const mastra = new Mastra({
   agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
   tools: { huahuoRagQueryTool, weatherTool, ...deepseekWebTools },
   gateways: { chatgptOpenAI: chatgptOpenAIGateway },
-  workflows: { weatherWorkflow },
 });
 
 // The deployer's HTTP server can start before its storage init. Complete

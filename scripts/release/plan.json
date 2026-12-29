@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261226-huox-turn-tool-policy",
-  "baseRevision": "16fb7a3044558b65abd96d03ebcc9f6128d651a6",
+  "id": "20261229-remove-weather-workflow",
+  "baseRevision": "63019f7b934fe5d3adf6aa5ee564ef6c9ee7020f",
   "services": [
     "agent"
   ],
@@ -25,33 +25,7 @@
       "scripts/release/kubernetes-preflight.mjs",
       "src/studio/config.ts"
     ],
-    "changes": [
-      {
-        "key": "HUOX_ACTIVITY_ENABLED",
-        "operation": "add",
-        "required": false
-      },
-      {
-        "key": "HUOX_ACTIVITY_CODE_ENABLED",
-        "operation": "add",
-        "required": false
-      },
-      {
-        "key": "HUOX_ACTIVITY_USER_IDS",
-        "operation": "add",
-        "required": false
-      },
-      {
-        "key": "HUAHUO_POD_DRAIN_TIMEOUT_MS",
-        "operation": "add",
-        "required": false
-      },
-      {
-        "key": "MASTRA_MEMORY_LAST_MESSAGES",
-        "operation": "remove",
-        "required": false
-      }
-    ]
+    "changes": []
   },
   "compatibility": {
     "database": true,
