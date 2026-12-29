@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-remove-weather-agent",
-  "baseRevision": "c9e0d553b3d96dea98d2b8e1955e79a203df211e",
+  "id": "20261229-huox-context-and-delivery",
+  "baseRevision": "43e400a1d9ef654ae887d5cb8123b08448812bcb",
   "services": [
     "agent"
   ],

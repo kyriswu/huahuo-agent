@@ -9,6 +9,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+function isContextRead(toolName: unknown) {
+  return toolName === 'getAssetInsight' || toolName === 'getAssetSummary' || toolName === 'readConversationTurn';
+}
+
+function readReceipt(output: unknown) {
+  const status = record(output)?.status;
+  return { status: typeof status === 'string' ? status : '已读取历史文字' };
+}
+
 export function isDelegationTool(name: unknown): name is string {
   return typeof name === 'string' && name.startsWith('agent-');
 }
@@ -70,7 +79,8 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
         output: { usage: output.usage }, messages: { all: [], user: [], nonUser: [] } } };
     }
     case 'tool-call-delta':
-      if (!chunk.payload.toolName || isDelegationTool(chunk.payload.toolName) || isActivityTool(chunk.payload.toolName)) return;
+      if (!chunk.payload.toolName || isDelegationTool(chunk.payload.toolName) || isActivityTool(chunk.payload.toolName)
+        || isContextRead(chunk.payload.toolName)) return;
       break;
     case 'tool-call-input-streaming-start': {
       const { toolName, toolCallId } = chunk.payload;
@@ -79,7 +89,8 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
     }
     case 'tool-call': {
       const { toolName, toolCallId } = chunk.payload;
-      if (isDelegationTool(toolName) || isActivityTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, args: {} } };
+      if (isDelegationTool(toolName) || isActivityTool(toolName) || isContextRead(toolName))
+        return { ...chunk, payload: { toolName, toolCallId, args: {} } };
       break;
     }
     case 'tool-output': {
@@ -93,6 +104,7 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
     }
     case 'tool-error': {
       const { toolName, toolCallId } = chunk.payload;
+      if (isContextRead(toolName)) return { ...chunk, payload: { toolName, toolCallId, error: '读取未完成' } };
       if (isActivityTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, error: '统计未完成' } };
       if (isDelegationTool(toolName)) return { ...chunk, payload: { toolName, toolCallId, error: '专业任务执行失败' } };
       break;
@@ -106,6 +118,9 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
     }
     case 'tool-result': {
       const { toolName, toolCallId, result, isError, preliminary } = chunk.payload;
+      if (isContextRead(toolName)) return { ...chunk, payload: {
+        toolName, toolCallId, args: {}, result: readReceipt(result), isError, preliminary,
+      } };
       if (isActivityTool(toolName)) return { ...chunk, payload: {
         toolName, toolCallId, args: {}, result: projectActivity(result), isError, preliminary,
       } };
@@ -138,6 +153,11 @@ export const compactHuoxStream: MastraStreamTransform = () => new TransformStrea
 function projectInvocation(value: unknown) {
   const call = record(value);
   if (!call) return value;
+  if (isContextRead(call.toolName)) return {
+    toolCallId: call.toolCallId, toolName: call.toolName, state: call.state, args: {}, isError: call.isError,
+    ...(call.result !== undefined && { result: readReceipt(call.result) }),
+    ...(call.state === 'output-error' && { errorText: '读取未完成' }),
+  };
   if ((call.toolName === 'onlineSearch' || call.toolName === 'urlFetch') && call.result !== undefined)
     return { ...call, result: webReceipt(call.result) };
   if (isActivityTool(call.toolName)) return {

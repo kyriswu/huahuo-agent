@@ -57,9 +57,21 @@ export class ServerHttpClient {
     this.baseUrl = resolveHuahuoServerBaseUrl(options.baseUrl);
   }
 
-  async post<T>(path: string, input: unknown, schema: z.ZodType<T>, options: ServerRequestOptions = {}): Promise<T> {
+  post<T>(path: string, input: unknown, schema: z.ZodType<T>, options: ServerRequestOptions = {}): Promise<T> {
+    return this.request('POST', path, input, schema, options);
+  }
+
+  get<T>(path: string, schema: z.ZodType<T>, options: {
+    identity: TrustedHuahuoIdentity; signal?: AbortSignal; timeoutMs?: number; query?: Record<string, string>;
+  }): Promise<T> {
+    return this.request('GET', path, undefined, schema, { ...options, authentication: 'trusted-context' }, options.query);
+  }
+
+  private async request<T>(method: 'GET' | 'POST', path: string, input: unknown, schema: z.ZodType<T>,
+    options: ServerRequestOptions, query?: Record<string, string>): Promise<T> {
     if (!/^\/(?!\/)[A-Za-z0-9/_-]+$/u.test(path)) throw new Error('SERVER_REQUEST_PATH_INVALID');
-    const headers = traceHeaders({ 'content-type': 'application/json' });
+    const url = this.baseUrl + path + (query ? '?' + new URLSearchParams(query) : '');
+    const headers = traceHeaders(method === 'POST' ? { 'content-type': 'application/json' } : {});
     if (options.authentication !== 'none') {
       if (!options.identity) throw new Error('TRUSTED_IDENTITY_REQUIRED');
       const identity = readTrustedIdentity(trustedIdentityHeaders(options.identity));
@@ -77,8 +89,8 @@ export class ServerHttpClient {
     const timeoutMs = options.timeoutMs ?? 20_000;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('SERVER_REQUEST_TIMEOUT_INVALID');
     const operation = serverOperation(path);
-    return trace.getTracer('huahuo-agent.server-client').startActiveSpan(`Server POST ${operation}`, {
-      kind: SpanKind.CLIENT, attributes: { dependency: 'huahuo-server', operation, 'http.request.method': 'POST' },
+    return trace.getTracer('huahuo-agent.server-client').startActiveSpan(`Server ${method} ${operation}`, {
+      kind: SpanKind.CLIENT, attributes: { dependency: 'huahuo-server', operation, 'http.request.method': method },
     }, async span => {
     propagation.inject(context.active(), headers, { set: (carrier, key, value) => carrier.set(key, value) });
     const started = performance.now();
@@ -92,8 +104,8 @@ export class ServerHttpClient {
     let responseTraceId = requestTraceId;
     try {
       signal.throwIfAborted();
-      const response = await (this.options.fetchImpl ?? globalThis.fetch)(`${this.baseUrl}${path}`, {
-        method: 'POST', headers, body: JSON.stringify(input), signal, redirect: 'error',
+      const response = await (this.options.fetchImpl ?? globalThis.fetch)(url, {
+        method, headers, body: JSON.stringify(input), signal, redirect: 'error',
       });
       status = response.status;
       const headerTraceId = response.headers.get('x-trace-id');
@@ -137,7 +149,7 @@ export class ServerHttpClient {
     } finally {
       clearTimeout(timer);
       observeSafely(() => {
-        const labels = { dependency: 'huahuo-server', operation, method: 'POST', status: status === undefined ? 'none' : String(status), outcome };
+        const labels = { dependency: 'huahuo-server', operation, method, status: status === undefined ? 'none' : String(status), outcome };
         const metrics = this.options.metrics ?? agentMetrics;
         metrics.clientRequests.inc(labels); metrics.clientDuration.observe(labels, (performance.now() - started) / 1_000);
         span.setAttribute('outcome', outcome);

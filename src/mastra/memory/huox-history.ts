@@ -67,10 +67,24 @@ export function huoxHistory(prompt: Prompt): Prompt {
         { role: 'user', content: [{ type: 'text', text: '〔个人课题私有轮次〕' }] },
         { role: 'assistant', content: [{ type: 'text', text: '此轮由个人课题探索承办。若用户正在回应、补充或回顾这次对话，交回同一专项，它可见先前的问题、答复和用户看到的版本。' }] },
       ];
+      continue;
     }
+    // Don't teach the router to copy a past delivery decision. When a single
+    // handoff was delivered verbatim the user/answer pair is already complete.
+    const turn = turns[index]!;
+    const [user, request, result, answer] = turn;
+    if (turn.length !== 4 || request?.role !== 'assistant' || result?.role !== 'tool' ||
+      result.content.length !== 1 || answer?.role !== 'assistant') continue;
+    const parts = request.content.filter(part => part.type !== 'reasoning');
+    const call = parts[0];
+    const receipt = result.content[0]!;
+    if (parts.length === 1 && call?.type === 'tool-call' && call.toolName.startsWith('agent-') &&
+      call.toolCallId === receipt.toolCallId && receipt.output.type === 'text' && receipt.output.value &&
+      receipt.output.value === answer.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(''))
+      turns[index] = [user!, answer];
   }
   const visible: Prompt = [...history.slice(0, first), ...recentTurns(turns, historyBudget, (turn, number, remaining) => {
-    const note: Prompt = [{ role: 'system', content: `第 ${number} 轮及更早的历史已折叠。需要原话时用 readConversationTurn 按轮次读取。私有任务请原专项回看。` }];
+    const note: Prompt = [{ role: 'system', content: `第 ${number} 轮及更早的历史已折叠。需要原话时用 readConversationTurn 按轮次读取，不知道轮次时先传 find 搜关键词。私有任务请原专项回看。` }];
     // Keep both ends of the boundary exchange when there is room. Never
     // truncate an invocation/result pair or replay an incomplete tool call.
     const limit = Math.min(2000, Math.floor((remaining - 512) / 8));

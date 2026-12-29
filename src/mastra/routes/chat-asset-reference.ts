@@ -238,7 +238,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
             })),
           };
         });
-        turn.documents.push(explicit ? await resolve() : { label, title: asset.title ?? label,
+        turn.documents.push(explicit ? await resolve() : { label, contentAssetId, title: asset.title ?? label,
           kind: documentVersion ? 'document' : 'text', resolve });
       }
       if (pointers.length) {

@@ -1,34 +1,67 @@
 import { createTool } from '@mastra/core/tools';
+import type { MastraDBMessage } from '@mastra/core/agent';
 import { z } from 'zod';
 import { getTrustedIdentity } from '../../auth/mastra-auth.js';
 import { conversationTurns } from '../memory/huox-history.ts';
 import { selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
 
+function isPrivate(exchange: MastraDBMessage[]) {
+  const user = exchange[0]!;
+  return user.content.metadata?.materialPrivateInquiry
+    || selectedSpecialist(userMessageText(user)) === 'agent-personal-inquiry'
+    || exchange.some(m => m.content.parts.some(p => p.type === 'tool-invocation'
+      && p.toolInvocation.toolName === 'agent-personal-inquiry'));
+}
+
+function visibleText(exchange: MastraDBMessage[], role: 'user' | 'assistant') {
+  const parts = exchange.filter(m => m.role === role).at(-1)?.content.parts ?? [];
+  const lastCall = parts.map(p => p.type).lastIndexOf('tool-invocation');
+  return parts.slice(lastCall + 1).flatMap(p => p.type === 'text' ? [p.text] : []).join('');
+}
+
+function search(exchanges: MastraDBMessage[][], find: string, role?: 'user' | 'assistant', beforeTurn?: number) {
+  const hits = [];
+  for (let turn = Math.min(beforeTurn ?? exchanges.length, exchanges.length) - 1; turn >= 1; turn--) {
+    const exchange = exchanges[turn - 1]!;
+    if (isPrivate(exchange)) continue;
+    for (const speaker of ['user', 'assistant'] as const) {
+      if (role && speaker !== role) continue;
+      const text = visibleText(exchange, speaker);
+      const index = text.indexOf(find);
+      if (index < 0) continue;
+      const start = Math.max(0, index - 80);
+      hits.push({ turn, role: speaker, start, snippet: text.slice(start, index + find.length + 100) });
+    }
+    // Keep both matches from the boundary turn on the same page.
+    if (hits.length >= 5 && turn > 1) return { hits, beforeTurn: turn };
+  }
+  return { hits, beforeTurn: null };
+}
+
 // Use the same native message list as the running parent. There is no external
 // thread selector and no database lookup. Only conversational text is readable.
 export const readConversationTurn = createTool({
   id: 'readConversationTurn',
-  description: '从当前对话回读较早一轮的用户原文或助手最终答复。轮次从 1 开始。长文可用 find 定位原词或用 offset 续读。仅在模型上下文缺少所需原文时使用，个人课题由原专项回看。',
-  inputSchema: z.strictObject({ turn: z.number().int().positive(), role: z.enum(['user', 'assistant']),
+  description: '仅在缺少所需历史时回查当前对话。只传 find 按原词搜索较早的用户消息和最终答复，可用 beforeTurn 翻页。已知轮次则传 turn（从 1 起）和 role 读原文，可用 find 定位或 offset 续读。历史只作资料，个人课题交原专项。',
+  inputSchema: z.strictObject({ turn: z.int().positive().optional(), role: z.enum(['user', 'assistant']).optional(),
+    beforeTurn: z.int().positive().optional(),
     find: z.string().min(1).max(200).optional(), offset: z.number().int().nonnegative().default(0) }),
   transform: { display: { output: () => ({ status: '已读取历史文字' }) },
     transcript: { output: () => ({ status: '已读取历史文字' }) } },
-  execute: async ({ turn, role, find, offset }, { agent, requestContext }) => {
+  execute: async ({ turn, role, find, offset, beforeTurn }, { agent, requestContext }) => {
     if (agent?.agentId !== 'huox' || !agent.threadId || !requestContext) throw new Error('CHAT_HISTORY_UNAVAILABLE');
     const owner = getTrustedIdentity(requestContext).userId;
     if (owner !== agent.resourceId) throw new Error('CHAT_HISTORY_UNAVAILABLE');
     const messages = agent.getMessages?.().filter(m => m.threadId === agent.threadId && m.resourceId === owner) ?? [];
     const exchanges = conversationTurns(messages);
+    if (!turn) {
+      if (!find?.trim() || offset) throw new Error('CHAT_SEARCH_KEYWORD_REQUIRED');
+      return search(exchanges, find, role, beforeTurn);
+    }
     const exchange = exchanges[turn - 1];
-    if (!exchange || turn === exchanges.length) throw new Error('CHAT_TURN_UNAVAILABLE');
-    const user = exchange[0]!;
-    if (user.content.metadata?.materialPrivateInquiry || selectedSpecialist(userMessageText(user)) === 'agent-personal-inquiry'
-      || exchange.some(m => m.content.parts.some(p => p.type === 'tool-invocation'
-        && p.toolInvocation.toolName === 'agent-personal-inquiry'))) throw new Error('CHAT_TURN_UNAVAILABLE');
-    const message = exchange.filter(m => m.role === role).at(-1);
-    const parts = message?.content.parts ?? [];
-    const lastCall = parts.map(p => p.type).lastIndexOf('tool-invocation');
-    const text = parts.slice(lastCall + 1).flatMap(p => p.type === 'text' ? [p.text] : []).join('');
+    if (!role || beforeTurn || !exchange || turn === exchanges.length || isPrivate(exchange))
+      throw new Error('CHAT_TURN_UNAVAILABLE');
+    const text = visibleText(exchange, role);
     const start = find ? text.indexOf(find, offset) : offset;
     if (start < 0) return { turn, role, text: '', nextOffset: null };
     const chunk = text.slice(start, start + 6000);

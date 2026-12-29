@@ -23,6 +23,7 @@ export interface LoadedDocument extends MaterialRead {
 export type ChatDocument = LoadedDocument | {
   label: string;
   title: string;
+  contentAssetId?: string;
   kind: 'image' | 'document' | 'text';
   resolve: () => Promise<LoadedDocument>;
 };
