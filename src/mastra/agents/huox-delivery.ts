@@ -79,7 +79,7 @@ export function createHuoxDelivery() {
       if (!answer) return;
       return { systemMessages: [...systemMessages, { role: 'system', content:
         '回复开头原样输出本轮回执标记 ' + receiptMarker + '，系统将展开已核实的答复。'
-        + '以下事实将由系统完整展示，单独查询时输出标记即完成。用户另有要求时，在空行后只交付新增内容。回执已经交付事实，包括频率（发生天数占统计窗口的天数）。如果还有独立的写作要求，只写用户要求的那部分，建议和鼓励面向未来。已核验原文：\n' + answer }] };
+        + '以下事实将由系统完整展示，单独查询时输出标记即完成。用户另有要求时，在空行后只交付新增内容。回执已回答数量和频率（有新增的天数占窗口天数），包括用户要求用一句话描述频率的情况。输出标记就已经交付这部分。对于用户另外要求的写作，只写独立成文的那部分。鼓励或建议直接面向下一步，省去复述或改写统计事实。已核验原文：\n' + answer }] };
     },
     processLLMRequest({ prompt }) {
       if (!prompt.some(message => message.role === 'tool' &&

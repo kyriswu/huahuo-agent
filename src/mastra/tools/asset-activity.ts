@@ -227,7 +227,7 @@ export const getAssetActivity = createTool({
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
     else {
       result.grant.answer = requestedCounts(result.question, result.summary, result.activeDays);
-      if (result.grant.answer) result.grant.receiptOnly = responseMode === 'report';
+      if (result.grant.answer) result.grant.receiptOnly = responseMode !== 'report_and_followup';
     }
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
     return result.grant.answer ? { ...output, answer: result.grant.answer } : output;
