@@ -63,7 +63,7 @@ it.each([
   expect(ask(prompt, { materialPrivateInquiry: true })).toEqual([]);
   for (const inherited of [true, false]) {
     expect(chatMaterialTurn.run({ inherited, userText: prompt, documents: [], images: [] },
-      () => ask(prompt))).toEqual([]);
+      () => ask(prompt))).toEqual(inherited ? expected : []);
   }
   applyTrustedIdentity(context, { ...identity, userId: randomUUID() });
   expect(ask(prompt)).toEqual([]);
@@ -104,6 +104,17 @@ it('isolates simultaneous HuoX reads and denies other agents and replayed grants
   expect(await analyzeAssetActivity.execute!({ days: 7, code: 'd => d.total > 0' }, context))
     .toEqual({ status: 'unavailable' });
   expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+it('counts distinct creation dates per dimension independently of asset volume', () => {
+  const rows = [
+    { date: '2026-12-17', assetKind: 'audio' as const, sourceKind: 'recorder_card' as const, count: 9 },
+    { date: '2026-12-17', assetKind: 'audio' as const, sourceKind: 'home_upload' as const, count: 2 },
+    { date: '2026-12-18', assetKind: 'creative' as const, sourceKind: 'home_upload' as const, count: 1 },
+  ];
+  expect(summarizeActivity({ ...snapshot, rows })).toMatchObject({
+    activeDays: { total: 2, bySource: { recorder_card: 1, home_upload: 2, ai_chat: 0 }, byKind: { audio: 1, creative: 1 } },
+  });
 });
 
 it('binds the admitted chat execution, forwards cancellation and never retries', async () => {

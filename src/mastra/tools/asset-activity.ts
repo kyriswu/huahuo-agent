@@ -33,9 +33,11 @@ function supportedQuestion(text: string) {
 }
 
 function allowed(context: RequestContext | undefined, user: MastraDBMessage | undefined) {
-  if (!mastraConfig.activityEnabled || !user || !context || chatMaterialTurn.getStore()) return false;
+  if (!mastraConfig.activityEnabled || !user || !context) return false;
+  const turn = chatMaterialTurn.getStore();
+  if (turn && (!turn.inherited || turn.privateInquiry || turn.recording)) return false;
   const meta = user.content.metadata;
-  if (meta?.attachments || meta?.assetReference || meta?.materialSourceMessageId || meta?.materialPrivateInquiry ||
+  if (meta?.attachments || meta?.assetReference || meta?.materialPrivateInquiry ||
     user.content.parts.some(part => part.type !== 'text')) return false;
   const text = userMessageText(user);
   if (selectedSpecialist(text) || /^所选能力[：:]/u.test(text) || !supportedQuestion(text)) return false;
@@ -122,6 +124,7 @@ const projection = {
 const transform = { display: projection, transcript: projection };
 
 type Summary = ReturnType<typeof summarizeActivity>['summary'];
+type ActiveDays = ReturnType<typeof summarizeActivity>['activeDays'];
 
 // Send only the requested breakdown to the model. The display and transcript
 // projections still contain just the window and the total.
@@ -139,7 +142,7 @@ function scopeText({ fromDate, toDateExclusive, timeZone }: Summary) {
   return `${fromDate} 至 ${end.toISOString().slice(0, 10)}（${timeZone}），按创建日统计当前有效资产，含处理中，排除未编辑的系统预置。`;
 }
 
-function labeledCounts(day: Pick<Summary, 'bySource' | 'byKind'>) {
+function labeledCounts(day: Pick<Summary, 'bySource' | 'byKind'>): Record<string, number> {
   return {
     录音卡: day.bySource.recorder_card, 自由创作: day.bySource.free_create,
     聊天沉淀: day.bySource.ai_chat, 首页上传: day.bySource.home_upload,
@@ -151,7 +154,7 @@ function labeledCounts(day: Pick<Summary, 'bySource' | 'byKind'>) {
 
 function formatActivity(output: { status: 'unavailable' } | {
   status: 'ok' | 'partial'; summary: Summary; selected?: ReturnType<typeof summarizeActivity>['daily'];
-  breakdown?: ReturnType<typeof breakdown>;
+  breakdown?: ReturnType<typeof breakdown>; activeDays?: ActiveDays;
 }) {
   if (output.status === 'unavailable') return '统计未完成，无法提供数量或日期。';
   const { total, bySource, byKind } = output.summary;
@@ -172,15 +175,25 @@ function formatActivity(output: { status: 'unavailable' } | {
 }
 
 function forModel(output: unknown) {
-  return { type: 'text', value: formatActivity(output as Parameters<typeof formatActivity>[0]) };
+  const result = output as Parameters<typeof formatActivity>[0] & { answer?: string };
+  if (result.answer) return { type: 'text', value: result.answer };
+  let value = formatActivity(result);
+  if (result.status === 'ok' && result.activeDays) {
+    const { total, bySource, byKind } = result.activeDays;
+    const coverage = { 全部: total, ...(result.breakdown !== 'kind' && { 按来源: bySource }),
+      ...(result.breakdown !== 'source' && { 按类型: byKind }) };
+    value += '\n有新增的不同创建日数（同一天多条只计一天）：' + JSON.stringify(coverage);
+  }
+  return { type: 'text', value };
 }
 
-function requestedCounts(question: string, summary: Summary) {
+function requestedCounts(question: string, summary: Summary, activeDays: ActiveDays) {
   if (!/多少|几[条个份]|总数|数量/u.test(question) || /占比|比例|分布|最多|最少|比较|对比|分别占|变化|趋势|相比|多了|少了/u.test(question))
     return;
   const items = Object.entries(labeledCounts(summary)).filter(([label]) => question.includes(label));
-  const values = items.map(([label, count]) => `${label} ${count} 条`);
-  if (!values.length && /资产/u.test(question)) values.push(`共新增 ${summary.total} 条资产`);
+  const days = labeledCounts(activeDays);
+  const values = items.map(([label, count]) => `${label} ${count} 条（有新增的创建日 ${days[label]} 天）`);
+  if (!values.length && /资产/u.test(question)) values.push(`共新增 ${summary.total} 条资产（有新增的创建日 ${activeDays.total} 天）`);
   if (values.length) return `${scopeText(summary)}\n\n${values.join('，')}。`;
 }
 
@@ -202,12 +215,12 @@ export const getAssetActivity = createTool({
   execute: async (input, context) => {
     const result = await read('getAssetActivity', input, context);
     if (!result) return unavailable;
-    const output = { status: 'ok', summary: result.summary, breakdown: breakdown(result.question) } as const;
+    const output = { status: 'ok', summary: result.summary, activeDays: result.activeDays, breakdown: breakdown(result.question) } as const;
     if (!mastraConfig.activityCodeEnabled && dateLookup.test(result.question))
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
-    else result.grant.answer = requestedCounts(result.question, result.summary);
+    else result.grant.answer = requestedCounts(result.question, result.summary, result.activeDays);
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
-    return output;
+    return result.grant.answer ? { ...output, answer: result.grant.answer } : output;
   },
 });
 

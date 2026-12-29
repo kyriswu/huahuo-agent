@@ -4,7 +4,7 @@ import type { ToolHooks } from '@mastra/core/tools';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn } from '../chat-attachment-turn.ts';
 import { ragQueryInputSchema } from '../../server/rag-client.js';
-import { huoxHistory } from '../memory/huox-history.ts';
+import { historyBudget, huoxHistory } from '../memory/huox-history.ts';
 import { agentModel } from '../model-config.ts';
 import { activityToolsForStep, isActivityTool } from '../tools/asset-activity.js';
 import { recordingToolName } from '../tools/recording-status.js';
@@ -27,6 +27,15 @@ function planTools(args: ProcessInputStepArgs) {
   const selected = selectedSpecialist(text);
 
   const history = messageList.get.remembered.db();
+  // Short conversations already contain the original messages. Only advertise
+  // paging when the stored history can overflow the model history budget.
+  if (args.state.offerHistory === undefined) {
+    let size = 0;
+    args.state.offerHistory = history.some(message => {
+      size += JSON.stringify(message).length;
+      return size > historyBudget;
+    });
+  }
   const previousTurn = recentDelegationTurn(history);
   const previous = previousTurn.writer ? [previousTurn.writer] : [...previousTurn.calls.keys()];
   const continuing = isShortContinuation(selected ? text.slice(text.indexOf('\n') + 1) : text);
@@ -42,19 +51,21 @@ function planTools(args: ProcessInputStepArgs) {
 
   // The current task can become private even if the material was ordinary
   // or absent. Re-evaluate after an automatic delegation, before its result is used.
+  const awaitingReply = steps.some(step => step.toolResults.some(result => result.toolName === 'requestTaskInput'));
   const inquiryCalled = steps.some(step => step.toolCalls.some(call => call.toolName === 'agent-personal-inquiry'));
-  if (inquiryCalled) return { activeTools: [], toolChoice: 'none' as const };
+  if (inquiryCalled || awaitingReply) return { activeTools: [], toolChoice: 'none' as const };
   const privateInquiry = target === 'agent-personal-inquiry';
   const recording = turn?.recording;
   if (recording && stepNumber === 0) recording.runId = runId;
-  if (recording?.used) return { activeTools: [], toolChoice: 'none' as const,
-    systemMessages: [...systemMessages, { role: 'system' as const, content: '只复述工具返回的答复。' }] };
+  if (recording?.used) return { activeTools: [], toolChoice: 'none' as const };
   // Private references are hidden from the parent. They do not determine the
   // permissions of an unrelated public question later in the same thread.
   const available = activeTools ?? Object.keys(tools ?? {});
-  const activity = !turn && !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
+  const activity = !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
     ? activityToolsForStep(requestContext, runId, user, history) : [];
   const names = available.filter(name => {
+    if (name === 'requestTaskInput') return !target && !ambiguous && !turn?.privateInquiry && !recording;
+    if (name === 'readConversationTurn') return !target && args.state.offerHistory === true && !turn?.privateInquiry;
     if (name === recordingToolName) return !!recording && !target;
     if (isActivityTool(name)) return activity.some(allowed => allowed === name);
     if (name === materialToolName) return !!turn?.documents.length && !turn.privateInquiry;
@@ -75,7 +86,9 @@ function planTools(args: ProcessInputStepArgs) {
   } else if (!usedActivity && !selected && previous.length > 0) {
     hint = '上一轮实际委派：' + previous.map(specialistLabel).join('、') + '。'
       + (ambiguous ? '本轮短指令可能指向不同任务，请用户指明需要续做哪一个。'
-        : '用户补交材料或续改时，按原任务和已选版本继续。新要求按当前用途处理。');
+        : previous.includes('agent-personal-inquiry')
+          ? '该私有任务的内容仅原承办者可见。若本轮是回答其提问、补充经历、回顾或修改，须把本轮用户原话委派给同一承办者。只有用户独立发起新任务才直接转办。'
+          : '原承办者保有自己的历史。需要回顾、摘录或继续其交付时，直接委派原承办者按用户要求取回原文或续做。新任务按当前要求处理。');
   }
   return {
     activeTools: names,

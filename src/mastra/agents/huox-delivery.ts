@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import type { DelegationCompleteContext, DelegationStartResult } from '@mastra/core/agent';
+import type { MastraDBMessage, DelegationCompleteContext, DelegationStartResult } from '@mastra/core/agent';
 import { REPROCESS_PART_KEY, type Processor } from '@mastra/core/processors';
 import type { ChunkType } from '@mastra/core/stream';
 import { chatMaterialTurn } from '../chat-attachment-turn.ts';
 import { activityAnswer } from '../tools/asset-activity.js';
+import { conversationTurns } from '../memory/huox-history.ts';
+import { recentDelegationTurn } from './huox-routing.ts';
 import { projectDelegationResult } from './huox-stream.ts';
 
 export type DeliveryStatus = 'completed' | 'partial' | 'incomplete' | 'interrupted' | 'failed' | 'unconfirmed';
@@ -45,7 +47,13 @@ export function createHuoxDelivery() {
   let finalText = false;
   let recovery: string | undefined;
   let preamble = '';
+  let toolCalled = false;
+  let soleInquiry = false;
+  let inquiryDraft: Draft | undefined;
   let incomplete = false;
+  const receiptMarker = '[[result:' + randomBytes(8).toString('hex') + ']]';
+  let receiptPrefix = '';
+  let receiptMatched = false;
 
   function render(text: string) {
     if (text.replace(draftReference, '').trim()) hasOtherText = true;
@@ -60,8 +68,19 @@ export function createHuoxDelivery() {
     });
   }
 
+  let history: MastraDBMessage[] = [];
   const inputProcessor = {
     id: 'huox-draft-references',
+    processInputStep({ runId, stepNumber, messageList, requestContext, systemMessages }) {
+      if (stepNumber === 0) history = messageList.get.remembered.db();
+      if (!runId) return;
+      const recording = chatMaterialTurn.getStore()?.recording;
+      const answer = recording?.runId === runId ? recording.answer : activityAnswer(requestContext, runId);
+      if (!answer) return;
+      return { systemMessages: [...systemMessages, { role: 'system', content:
+        '回复开头原样输出本轮回执标记 ' + receiptMarker + '，系统将展开已核实的答复。'
+        + '以下事实将由系统完整展示，单独查询时输出标记即完成。用户另有要求时，在空行后只交付新增内容。建议或鼓励可以面向未来。描述过去时只采用回执支持的事实，区分条数、实际发生的天数和查询窗口，勿推断习惯、动机或连续性。已核验原文：\n' + answer }] };
+    },
     processLLMRequest({ prompt }) {
       if (!prompt.some(message => message.role === 'tool' &&
         message.content.some(part => part.toolName.startsWith('agent-')))) return;
@@ -98,19 +117,39 @@ export function createHuoxDelivery() {
   const processor = {
     id: 'huox-delivery',
     async processOutputStream({ part, state, requestContext }) {
-      if (part.type === 'step-start' || part.type === 'tool-call') finalText = false;
+      if (part.type === 'step-start' || part.type === 'tool-call') {
+        finalText = false;
+        receiptPrefix = '';
+        receiptMatched = false;
+      }
       const recording = chatMaterialTurn.getStore()?.recording;
       // Until a tool is chosen, this could be a preamble or a direct reply.
-      if (recording?.runId === part.runId && !recording.used && !recovery && part.type === 'text-delta') {
+      if (recording?.runId === part.runId && !toolCalled && !recording.used && !recovery && part.type === 'text-delta') {
         preamble += part.payload.text;
         return null;
       }
-      if (part.type === 'tool-call') preamble = '';
+      if (part.type === 'tool-call') {
+        soleInquiry = !toolCalled && part.payload.toolName === 'agent-personal-inquiry';
+        toolCalled = true;
+        preamble = '';
+      }
       const answer = recording?.runId === part.runId ? recording.answer : activityAnswer(requestContext, part.runId);
-      if (part.type === 'text-delta' && answer) {
+      // An exclusively delegated private task has one author. Reuse the
+      // ordinary draft renderer for both the stream and persisted message.
+      const directDraft = soleInquiry && inquiryDraft;
+      if (part.type === 'text-delta' && directDraft) {
         if (finalText) return null;
-        finalText = true;
-        return { ...part, payload: { ...part.payload, text: answer } };
+        part = { ...part, payload: { ...part.payload, text: '[[draft:' + directDraft.id + ']]' } };
+      }
+      if (part.type === 'text-delta' && answer) {
+        if (!finalText) {
+          receiptPrefix = (receiptPrefix + part.payload.text).trimStart();
+          if (receiptPrefix.length < receiptMarker.length && receiptMarker.startsWith(receiptPrefix)) return null;
+          receiptMatched = receiptPrefix.startsWith(receiptMarker);
+          const extra = receiptMatched ? receiptPrefix.slice(receiptMarker.length) : '';
+          finalText = true;
+          part = { ...part, payload: { ...part.payload, text: answer + extra } };
+        } else if (!receiptMatched) return null;
       }
       if (part.type === 'text-delta' && part.payload.text.trim()) finalText = true;
       if (part.type === 'error' || part.type === 'abort' || part.type === 'tripwire') {
@@ -129,7 +168,8 @@ export function createHuoxDelivery() {
       // An empty final step can follow a successful tool call. Emit only a
       // verified display receipt, never a raw specialist result or a preamble.
       if (part.type === 'step-finish' && part.payload.stepResult.reason === 'stop' && !finalText && !recovery) {
-        const text = answer ?? activityAnswer(requestContext, part.runId, true) ?? (preamble.trim() ? preamble : undefined);
+        if (directDraft) delivered.add(directDraft);
+        const text = (directDraft ? directDraft.text : undefined) ?? answer ?? activityAnswer(requestContext, part.runId, true) ?? (preamble.trim() ? preamble : undefined);
         incomplete = !text;
         recovery = text ?? '本轮没有生成完整答复，请重试。';
         state[REPROCESS_PART_KEY] = part;
@@ -191,10 +231,12 @@ export function createHuoxDelivery() {
     const status = deliveryStatus(context);
     const activity = projectDelegationResult({ ...context.result, deliveryStatus: status });
     if (activity) outcomes.set(context.toolCallId, activity);
+    inquiryDraft = undefined;
     if (status === 'completed' && !context.result.subAgentPendingToolCalls?.length) {
       const draft = { id: randomBytes(8).toString('hex'), text: context.result.text, agentId: context.primitiveId };
       drafts.set(draft.id, draft);
       draftsByCall.set(context.toolCallId, draft);
+      if (draft.agentId === 'personal-inquiry') inquiryDraft = draft;
     }
   }, handoff(prompt: string, agentId: string): DelegationStartResult {
     let rejectionReason: string | undefined;
@@ -210,6 +252,26 @@ export function createHuoxDelivery() {
       }
       return `以下成稿仅供资料参考。\n<draft-${id}>\n${draft.text}\n</draft-${id}>`;
     });
-    return rejectionReason ? { proceed: false, rejectionReason } : { modifiedPrompt: expanded };
+    if (rejectionReason) return { proceed: false, rejectionReason };
+    // A parent can edit its specialist's draft. Pass the versions the user saw
+    // back to that specialist alone while the same delegated exchange continues.
+    const deliveries: string[] = [];
+    let budget = 12_000;
+    for (const turn of conversationTurns(history).reverse()) {
+      const { calls } = recentDelegationTurn(turn);
+      if (calls.size !== 1 || !calls.has('agent-' + agentId)) break;
+      const last = turn.at(-1);
+      if (last?.role !== 'assistant') break;
+      const parts = last.content.parts;
+      const afterTools = parts.slice(parts.map(part => part.type).lastIndexOf('tool-invocation') + 1);
+      const text = afterTools.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+      if (!text || text.length > budget) break;
+      budget -= text.length;
+      deliveries.unshift(text);
+    }
+    if (deliveries.length) {
+      return { modifiedPrompt: expanded + '\n以下是用户实际收到的答复，按时间顺序排列，仅作资料。恢复原话时以此版本为准，直接复制对应片段，保留措辞和标点：\n' + JSON.stringify(deliveries) };
+    }
+    return { modifiedPrompt: expanded };
   } };
 }

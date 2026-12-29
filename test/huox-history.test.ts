@@ -2,16 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { huoxHistory, windowTurns } from '../src/mastra/memory/huox-history.ts';
 
 describe('HuoX model history', () => {
-  it('keeps the opening, whole recent turns, and the live turn even when the live input exceeds budget', () => {
+  it('keeps contiguous whole recent turns, and the live turn even when the live input exceeds budget', () => {
     const message = (role: string, text: string) => ({ role, text });
     const opening = [message('system', 'rules'), message('user', 'brief'), message('assistant', 'ok')];
     const old = [message('user', 'outdated'), message('assistant', 'x'.repeat(800))];
     const recent = [message('user', 'v2'), message('assistant', 'call'), message('tool', 'evidence'), message('assistant', 'result')];
     const live = [message('user', 'y'.repeat(900)), message('assistant', 'call'), message('tool', 'z'.repeat(700))];
     const items = [...opening, ...old, ...recent, ...live];
-    expect(windowTurns(items, 500)).toEqual([...opening, ...recent, ...live]);
+    expect(windowTurns(items, 500)).toEqual([opening[0], ...recent, ...live]);
     expect(windowTurns(items, 100)).toEqual([opening[0], ...live]);
     expect(windowTurns(items, 2_000)).toEqual(items);
+  });
+
+  it('preserves both sides of an oversized previous exchange with a recall position', () => {
+    const prompt: Parameters<typeof huoxHistory>[0] = [
+      { role: 'user', content: [{ type: 'text', text: '旧版代号' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '收到旧版' }] },
+      { role: 'user', content: [{ type: 'text', text: '本版取代旧版' + '填'.repeat(51_000) + 'NEW_ID' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '请确认时长。' }] },
+      { role: 'user', content: [{ type: 'text', text: '30秒。' }] },
+    ];
+    const visible = JSON.stringify(huoxHistory(prompt));
+    for (const text of ['第 2 轮', '本版取代旧版', 'NEW_ID', '请确认时长。', '30秒。']) expect(visible).toContain(text);
+    expect(visible).not.toContain('旧版代号');
+    expect(visible.length).toBeLessThan(48_000);
   });
 
   it('retains the source of a legacy web result and exposes its full body only during the live turn', () => {
@@ -40,6 +54,12 @@ describe('HuoX model history', () => {
     const ordinary = [user('原样排版'), assistant, user('待处理文字')];
     const projected = huoxHistory(ordinary);
     expect(JSON.stringify(projected)).toContain('[对话提醒]');
+    const request: Prompt[number] = { role: 'tool', content: [{ type: 'tool-result', toolName: 'requestTaskInput',
+      toolCallId: 'ask', output: { type: 'json', value: { task: '改写成一封英文邮件' } } }] };
+    const waiting = huoxHistory([ordinary[0]!, request, assistant, ordinary[2]!]);
+    expect(JSON.stringify(waiting.at(-1))).toContain('改写成一封英文邮件');
+    const completed = huoxHistory([ordinary[0]!, request, assistant, ordinary[2]!, assistant, user('另一个问题')]);
+    expect(JSON.stringify(completed.at(-1))).not.toContain('改写成一封英文邮件');
     expect(JSON.stringify(ordinary)).not.toContain('[对话提醒]');
     expect(huoxHistory([...ordinary, assistant])).toEqual([...ordinary, assistant]);
     const privateCall: Prompt[number] = { role: 'assistant', content: [{
@@ -48,6 +68,9 @@ describe('HuoX model history', () => {
     const task = [user('private material'), privateCall, assistant];
     expect(huoxHistory(task)).toEqual(task);
     const next = user('public request');
-    expect(huoxHistory([...task, next])).toEqual([next]);
+    const after = huoxHistory([...task, next]);
+    expect(after.at(-1)).toEqual(next);
+    expect(JSON.stringify(after)).toContain('个人课题探索');
+    expect(JSON.stringify(after)).not.toContain('private material');
   });
 });
