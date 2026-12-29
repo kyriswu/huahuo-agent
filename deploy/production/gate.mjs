@@ -24,6 +24,19 @@ export function checkPlan(plan) {
     || plan.maintenance || plan.smoke !== 'health') throw Error('PRODUCTION_REVIEW_REQUIRED');
 }
 
+// Only the reviewed merge itself can request production. PR text and branch names are untrusted.
+export async function requestedByOwner(sha, read) {
+  const commit = await read('/git/commits/' + sha);
+  const intent = /^Huahuo Harness · 合并并发布 #([1-9]\d*)\n\nmain ([a-f0-9]{40})\nhead ([a-f0-9]{40})$/.exec(
+    commit.message?.trimEnd() ?? '');
+  if (!intent || commit.sha !== sha || commit.parents?.length !== 2
+    || commit.parents[0].sha !== intent[2] || commit.parents[1].sha !== intent[3]) return false;
+  const pr = await read('/pulls/' + intent[1]);
+  return pr.number === Number(intent[1]) && pr.merged === true && pr.merge_commit_sha === sha
+    && pr.merged_by?.id === 5120703 && pr.base?.ref === 'main' && pr.base.repo?.full_name === REPOSITORY
+    && pr.base.sha === intent[2] && pr.head?.sha === intent[3] && pr.head.repo?.full_name === REPOSITORY;
+}
+
 // Re-read the latest push and the actual required job, even on manual dispatch.
 export async function candidate(ctx, plan, read, expected) {
   const sha = ctx.controlSha;
@@ -58,9 +71,12 @@ export async function verify(env = process.env) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = await verify();
+  const publish = process.env.GITHUB_EVENT_NAME === 'workflow_run'
+    && await requestedByOwner(result.sha, githubReader(process.env.GH_TOKEN));
   console.log(JSON.stringify(result));
-  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, 'ci=' + result.ci + '\n');
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, 'ci=' + result.ci + '\npublish=' + publish + '\n');
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
     '### Production candidate only\n\n' + [result.sha, 'CI ' + result.ci, result.plan, result.services.join(', ')].join(' · ')
-    + '\n\nNo deployment in this step. Production bootstrap, database and DNS remain separate.\n');
+    + (publish ? '\n\nOwner requested publication. Production approval is required.\n'
+      : '\n\nCandidate verification completed.\n'));
 }

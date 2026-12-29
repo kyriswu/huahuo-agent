@@ -9,7 +9,7 @@ Mastra 的类型、上下文、注册和生命周期留在运行时集成层；�
 替换实现时，核实调用方后移除废弃入口和配置。需继续支持的兼容逻辑要有明确的调用方和测试。
 
 发布准备使用 `.agents/skills/huahuo-release/SKILL.md` 和 `docs/runbooks/standard-release.md`。
-本地开发分支为 `test`，业务通过 PR 合入 test。Kubernetes 镜像构建和发布由受保护 main 手动触发。main 由 owner 合并。
+本地开发分支为 `test`，业务通过 PR 合入 test。test push CI 成功后，受保护 main 的工作流自动构建镜像并发布到测试 ACK。main 由 owner 合并。
 实际权限以 GitHub rulesets/environment 为准，不把仓库文件存在当成已生效。
 测试发布目标为阿里云账号 `1472289886746775` 内已授权的 Agent ACK context 和 namespace。Server、入口网关及证书由各自部署流程管理。
 

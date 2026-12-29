@@ -144,6 +144,12 @@ describe('Cloud Assistant build OIDC precheck', () => {
     );
   });
 
+  it('requires a matching workflow_run claim for automatic test rollout', async () => {
+    const automatic = { ...env, GITHUB_EVENT_NAME: 'workflow_run' };
+    await expect(verifyCloudBuildOidc(automatic, request({ event_name: 'workflow_run' }))).resolves.toBeUndefined();
+    await expect(verifyCloudBuildOidc(automatic, request())).rejects.toThrow('AGENT_BUILD_CLOUD_OIDC_NOT_VERIFIED');
+  });
+
   it('rejects a different GitHub workflow and a role from another Alibaba Cloud account', async () => {
     await expect(verifyCloudBuildOidc(env, request({ workflow_ref: `${repo}/other.yml` })))
       .rejects.toThrow('AGENT_BUILD_CLOUD_OIDC_NOT_VERIFIED');

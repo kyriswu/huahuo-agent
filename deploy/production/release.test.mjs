@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { CI_PATH, REPOSITORY } from '../../scripts/release/release-events.mjs';
-import { candidate, checkPlan, component } from './gate.mjs';
+import { candidate, checkPlan, component, requestedByOwner } from './gate.mjs';
 import { publish } from './invoke.mjs';
 
 const plan = JSON.parse(readFileSync(new URL('../../scripts/release/plan.json', import.meta.url)));
@@ -20,6 +20,26 @@ function reader(runs = [run], jobs = [job], head = sha) {
     return {ref:context.ref,object:{type:'commit',sha:head}};
   };
 }
+test('only the exact Owner publish merge requests automated production approval', async () => {
+  const base = 'b'.repeat(40), head = 'c'.repeat(40);
+  const commit = { sha, parents: [{ sha: base }, { sha: head }],
+    message: 'Huahuo Harness · 合并并发布 #42\n\nmain ' + base + '\nhead ' + head + '\n' };
+  const pr = { number: 42, merged: true, merged_by: { id: 5120703 }, merge_commit_sha: sha,
+    base: { ref: 'main', sha: base, repo: { full_name: REPOSITORY } }, head: { sha: head, repo: { full_name: REPOSITORY } } };
+  const check = (entry = commit, pull = pr) => requestedByOwner(sha, async path => {
+    if (path === '/git/commits/' + sha) return entry;
+    if (path === '/pulls/42') return pull;
+    throw Error('unexpected API');
+  });
+  assert.equal(await check(), true);
+  for (const message of ['Huahuo Harness · 仅合并', 'Merge pull request #42', 'PR title\n\n' + commit.message]) {
+    assert.equal(await check({ ...commit, message }), false);
+  }
+  assert.equal(await check({ ...commit, parents: [{ sha: head }, { sha: base }] }), false);
+  assert.equal(await check(commit, { ...pr, merged_by: { id: 1 } }), false);
+  assert.equal(await check(commit, { ...pr, merge_commit_sha: head }), false);
+  assert.equal(await check(commit, { ...pr, base: { ...pr.base, ref: 'test' } }), false);
+});
 test('automatic and manual candidates are the same main push', async () => {
   const result = await candidate(context,plan,reader());
   assert.equal(result.ci,'12-1');
