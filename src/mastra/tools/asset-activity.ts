@@ -180,9 +180,13 @@ function formatActivity(output: { status: 'unavailable' } | {
 }
 
 function forModel(output: unknown) {
-  const result = output as Parameters<typeof formatActivity>[0] & { answer?: string; useResultFor?: string };
-  if (result.answer) return { type: 'text', value: result.useResultFor
-    ? result.answer + '\n待完成的后续交付：' + JSON.stringify(result.useResultFor) : result.answer };
+  const result = output as Parameters<typeof formatActivity>[0] & { answer?: string; useResultFor?: string; draft?: string };
+  if (result.answer) {
+    const parts = [result.answer];
+    if (result.draft) parts.push('以下文案在查数前起草，不能作为证据。核对原请求：若只要求统计和描述频率，回执已完成全部任务。若另要写作，校订草稿后只交付能独立成立的新增文字；删除对过去的推断和重复统计的句子。草稿：' + JSON.stringify(result.draft));
+    if (result.useResultFor) parts.push('待完成的后续交付：' + JSON.stringify(result.useResultFor));
+    return { type: 'text', value: parts.join('\n') };
+  }
   let value = formatActivity(result);
   if (result.status === 'ok' && result.activeDays) {
     const { total, bySource, byKind } = result.activeDays;
@@ -241,6 +245,7 @@ export const getAssetActivity = createTool({
   }), transform, toModelOutput: forModel,
   execute: async ({ delivery, ...input }, context) => {
     const useResultFor = delivery.kind === 'downstream_work' ? delivery.task : undefined;
+    const draft = delivery.kind === 'statistics_and_copy' ? delivery.text : undefined;
     const result = await read('getAssetActivity', input, context);
     if (!result) return unavailable;
     const output = { status: 'ok', summary: result.summary, activeDays: result.activeDays, breakdown: breakdown(result.question) } as const;
@@ -248,13 +253,10 @@ export const getAssetActivity = createTool({
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
     else {
       result.grant.answer = requestedCounts(result.question, result);
-      if (result.grant.answer) {
-        result.grant.receiptOnly = !useResultFor;
-        if (delivery.kind === 'statistics_and_copy') result.grant.answer += '\n\n' + delivery.text;
-      }
+      if (result.grant.answer) result.grant.receiptOnly = delivery.kind === 'statistics';
     }
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
-    return result.grant.answer ? { ...output, answer: result.grant.answer, useResultFor } : output;
+    return result.grant.answer ? { ...output, answer: result.grant.answer, useResultFor, draft } : output;
   },
 });
 

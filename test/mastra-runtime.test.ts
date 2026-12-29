@@ -324,7 +324,7 @@ describe('Mastra runtime compatibility', () => {
       if (requests.length > 2 && (!fail || body.messages.at(-1)?.role === 'tool'))
         return chatResponse(body, { role: 'assistant', content: 'UNVERIFIED_TOTAL' }, 'stop');
       if (fail) return chatResponse(body, { role: 'assistant', tool_calls: [
-        {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({days:7, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
+        {id:'activity-fail', type:'function', function:{name, arguments:JSON.stringify({...args, ...(analysis && {code:'d => d.byKind.free_create > 0'})})}},
       ] }, 'tool_calls');
       if (body.messages.at(-1)?.role === 'tool') {
         const marker = JSON.stringify(body.messages.filter(m => m.role === 'system')).match(/\[\[result:[a-f0-9]+\]\]/u)?.[0];
@@ -332,7 +332,7 @@ describe('Mastra runtime compatibility', () => {
       }
       return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-1', type:'function', function:{name, arguments:JSON.stringify(args)}},
-        {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7}'}},
+        {id:'activity-2', type:'function', function:{name:'getAssetActivity',arguments:'{"days":7,"delivery":{"kind":"statistics"}}'}},
       ] }, 'tool_calls');
     }));
     const api = await createHonoServer(runtime);
