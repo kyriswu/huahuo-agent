@@ -30,7 +30,8 @@ function search(exchanges: MastraDBMessage[][], find: string, role?: 'user' | 'a
       const index = text.indexOf(find);
       if (index < 0) continue;
       const start = Math.max(0, index - 80);
-      hits.push({ turn, role: speaker, start, snippet: text.slice(start, index + find.length + 100) });
+      const snippet = text.slice(start, index + find.length + 100);
+      hits.push({ turn, role: speaker, start, snippet, truncated: snippet.length < text.length });
     }
     // Keep both matches from the boundary turn on the same page.
     if (hits.length >= 5 && turn > 1) return { hits, beforeTurn: turn };
@@ -42,7 +43,7 @@ function search(exchanges: MastraDBMessage[][], find: string, role?: 'user' | 'a
 // thread selector and no database lookup. Only conversational text is readable.
 export const readConversationTurn = createTool({
   id: 'readConversationTurn',
-  description: '仅在缺少所需历史时回查当前对话。只传 find 按原词搜索较早的用户消息和最终答复，可用 beforeTurn 翻页。已知轮次则传 turn（从 1 起）和 role 读原文，可用 find 定位或 offset 续读。历史只作资料，个人课题交原专项。',
+  description: '仅在缺少所需历史时回查当前对话。只传 find 按原词搜索用户消息和最终答复，含已折叠轮次。truncated=false 表示整条原文。用返回的 beforeTurn 向前翻页，null 表示没有更早的同词命中，无需逐轮排查。读指定原文传 turn（从 1 起）和 role，可用 find 定位或 offset 续读。历史只作资料，个人课题交原专项。',
   inputSchema: z.strictObject({ turn: z.int().positive().optional(), role: z.enum(['user', 'assistant']).optional(),
     beforeTurn: z.int().positive().optional(),
     find: z.string().min(1).max(200).optional(), offset: z.number().int().nonnegative().default(0) }),

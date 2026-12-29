@@ -83,8 +83,9 @@ export function huoxHistory(prompt: Prompt): Prompt {
       receipt.output.value === answer.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(''))
       turns[index] = [user!, answer];
   }
+  // Keep the history prefix stable across tool steps so the model can reuse it.
   const visible: Prompt = [...history.slice(0, first), ...recentTurns(turns, historyBudget, (turn, number, remaining) => {
-    const note: Prompt = [{ role: 'system', content: `第 ${number} 轮及更早的历史已折叠。需要原话时用 readConversationTurn 按轮次读取，不知道轮次时先传 find 搜关键词。私有任务请原专项回看。` }];
+    const note: Prompt = [{ role: 'system', content: `第 ${number} 轮及更早的历史已折叠。回顾本对话用 readConversationTurn，每个目标先查一个最具体的原词。命中已含答案和轮次时直接按要求输出，不换词复查或回读同一证据。仅要求恢复原文时逐字照抄，保留标点和换行，不加说明。私有任务请原专项回看。` }];
     // Keep both ends of the boundary exchange when there is room. Never
     // truncate an invocation/result pair or replay an incomplete tool call.
     const limit = Math.min(2000, Math.floor((remaining - 512) / 8));
