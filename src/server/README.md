@@ -23,8 +23,11 @@ by the deployment. Future Agent replicas sit behind that endpoint; applications
 do not select blue/green slots or maintain replica IP lists. Server's template
 client uses its `HUAHUO_AGENT_BASE_URL` setting for the private Agent origin.
 The authenticated `POST /internal/v1/ai-template-runs` route accepts a published
-prompt and source text and returns text as JSON or incremental NDJSON.
-Agent's Server client has no automatic retry. The current single-port Agent
+prompt with either source `text` or ordered `content` blocks. Content blocks
+carry text or a public HTTPS OSS image URL and its MIME type. The entire source
+is sent as one user message to the model, and the result is text as JSON or
+incremental NDJSON.
+Agent's shared HTTP transport has no automatic retry. The current single-port Agent
 release allows a short interruption; IP/name support does not imply zero-loss
 rolling updates or resumption of an interrupted model stream.
 
@@ -59,11 +62,47 @@ Server's optional retryable hint; the hint does not trigger replay.
 `rag-client.ts` owns the fixed RAG endpoint, business schemas and 60-second query
 budget. It returns validated `data`, preserving retrieval metadata. The Agent
 tool resolves trusted identity at the Mastra boundary and passes it alongside
-business input and the abort signal.
+business input and the abort signal. `rag-evidence.ts` prepares a single
+representation of original evidence and merges adjacent overlapping source
+ranges from the same document revision.
 `StudioIdentityClient` shares the HTTP layer for existing login/SMS endpoints,
 explicitly permits anonymous authentication there and retains idempotency keys.
 Login/SMS use the default 20-second budget and propagate request cancellation.
 No generic system-operation client or unused business modules are provided.
+
+## Conversation list summaries
+
+App reads `GET /api/v1/chat/conversations` from Server. HuoX reports its saved
+parent thread through `POST /internal/v1/chat/conversations/record`, using the
+trusted user/session identity. `chat-conversation-client.ts` validates the plain
+business payload and retries the identical request once on network/timeout,
+retryable Server errors or 5xx (3 seconds per attempt).
+
+The App stream and queued attachment dispatch identify the user message by the same
+`runId` and message ID. After native persistence, Agent sends `conversationId`,
+`title` and the saved user message's `messageAt`. The initial receipt also carries
+searchable user text and the main agent's final answer when available. On a
+completed answer it snapshots the
+cumulative visible user/assistant text of that user's parent thread, then
+generates a 1–2 sentence list preview in the background using the configured
+Agent model. Tools, reasoning, child threads and resource working memory are
+excluded. This uses a single memory-free, tool-free `Agent.generate()` call:
+native observational summaries target dense memory observations rather than a
+plain-text list preview. The model has a 30-second deadline and no retries.
+
+The summary must be nonempty, contain no NUL and fit 500 Unicode code points.
+Agent adds `summary` to the original receipt, preserving its `messageAt` even
+when another turn finishes first. Server owns ordering, duplicate protection,
+manual titles and deleted-conversation rejection. Agent never writes the
+summary into Mastra message history or updates Server tables directly.
+
+Summary generation/reporting failures are logged as
+`chat.conversation.summary_failed`; the already saved chat and initial list
+entry remain available. The next successful turn summarizes the cumulative
+conversation again. Background work survives an HTTP reader disconnect and is
+included in Pod draining, but has no durable queue or crash-recovery replay.
+Failed/incomplete answers still register saved user messages without generating
+a new summary. Unmatched Studio requests keep their existing behavior.
 
 ## Studio
 
@@ -84,8 +123,10 @@ Cookie requests keep same-origin checks. Public logout is routed directly to
 Server's auth adapter so expired credentials can still clear browser cookies.
 
 Native Studio assets, router and refresh-events use `server.studioBase`. The
-application's `public-prefix.ts` middleware adapts only the served HTML runtime
+application's `public-prefix.ts` middleware adapts the served HTML runtime
 API-prefix configuration to `/agent/api` and detects incompatible templates.
+The same HTML middleware adds localized skill labels sourced from registered
+skills' `metadata.display_name`. Skill identifiers and links retain their native values.
 No Mastra source, package assets, or build outputs are patched. On upgrades run
 typecheck, tests (including installed-template and native ownership tests),
 build with Studio, and the installed-image HTTP smoke. Host ingress routing is
@@ -115,3 +156,11 @@ for a second Authorization header. Anonymous requests still receive 401, native
 Bearer capability response contract is checked against the native endpoint, and all business API authentication
 and resource ownership checks remain active. The built-artifact smoke checks
 this path with `NODE_ENV=production`, matching the deployed test container.
+## HuoX history details
+
+`POST /internal/v1/chat/message-assets/query` is the Server coordination
+contract used to enrich authorized HuoX message pages with asset-save state.
+It is read-only and degrades to `unknown` when the Server lookup is unavailable.
+See [06/07/08 integration contract](../../docs/contracts/chat-history-details.md)
+for exact request/response schemas, Server asset-create contract,
+App timing events, and rollout order.

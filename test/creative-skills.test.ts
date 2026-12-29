@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { Mastra } from '@mastra/core';
-import { MASTRA_RESOURCE_ID_KEY, RequestContext } from '@mastra/core/request-context';
+import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY, RequestContext } from '@mastra/core/request-context';
 import { validateSkillContent } from '@mastra/core/skills';
 import { InMemoryStore } from '@mastra/core/storage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyTrustedIdentity } from '../src/auth/mastra-auth.ts';
 
 const creativeSkills = [
   {
@@ -40,13 +41,13 @@ const creativeSkills = [
 // the source methods; it is not evidence that an LLM follows them or produces good copy.
 const sourceMethodDigests = [
   ['an-opening-design', 'references/开头处理方法.md', '2629181752c7f3a923dcb69297ae1addf73dd6dfcb5481ace654114020a6e811'],
-  ['an-opening-design', 'references/开头执行规则.md', '75423db97a281a25bc7839636b2fb3c9adad31896f96bb707d7b22f260a963e1'],
-  ['an-opening-design', 'references/full-workflow-handoff.md', '46f7c05f42267607576aaa378a3aaa5595c096c296b2b53ffe9926c8c9f91975'],
+  ['an-opening-design', 'references/开头执行规则.md', '1d1b0912589290dd35f7712fa2cd0719c77a59285e8ea634b96ec2ac844f791a'],
+  ['an-opening-design', 'references/full-workflow-handoff.md', 'f2f3a46534f91403a98747f4b51e11680bc6fda083f89446ab92363ff01f6045'],
   ['an-content-uplift', 'references/rational-uplift.md', 'e91e0c87a4f85c1a9cbc2402fd9eada5313b1d5c31e9343fb6fe336fb887eee0'],
   ['an-content-uplift', 'references/emotional-lines.md', 'bb1045ee603c2f2880139345651419b9e242e98138b7d7c48284e9adb71ba735'],
-  ['an-content-uplift', '示例.md', '32c8f40423c452a3e86f2e2e8ca64753107e1eb52a20cc2e291c90ebfd4b3aba'],
+  ['an-content-uplift', '示例.md', '821b5be797833c0f6c2238911312be775b209314c3c5f5dbe3827cba6e0f22a8'],
   ['an-situation-design', 'references/situation-card.md', '1543111a6c17e138fbe3a9e44ee20c32912c9251a66bcec0017f0a6acb97b3ab'],
-  ['an-prop-design', 'references/道具设计方法.md', 'ec271a809ddd230e2c904eecca59c26c948fc8cceec3337337254d67cdaee19c'],
+  ['an-prop-design', 'references/道具设计方法.md', '98cbc13df183601dade8acc0723bc3551f59de1093408c9d4cf41c452eb9fd19'],
 ] as const;
 
 type ChatMessage = { role: string; content?: unknown; tool_calls?: unknown[] };
@@ -58,7 +59,7 @@ type ChatRequest = {
 };
 type ModelToolCall = { name: string; input: unknown };
 
-function completion(request: ChatRequest, call: ModelToolCall | undefined, sequence: number): Response {
+function completion(request: ChatRequest, call: ModelToolCall | undefined, sequence: number, answer = '创作工具接入测试完成。', stop = 'stop'): Response {
   const common = { id: `creative-skill-fixture-${sequence}`, created: 1, model: request.model };
   const message = call ? {
     role: 'assistant',
@@ -68,8 +69,8 @@ function completion(request: ChatRequest, call: ModelToolCall | undefined, seque
       type: 'function',
       function: { name: call.name, arguments: JSON.stringify(call.input) },
     }],
-  } : { role: 'assistant', content: '创作工具接入测试完成。' };
-  const finishReason = call ? 'tool_calls' : 'stop';
+  } : { role: 'assistant', content: answer };
+  const finishReason = call ? 'tool_calls' : stop;
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
   if (!request.stream) return Response.json({
     ...common,
@@ -130,7 +131,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('HuoX creative skill migration', () => {
+describe('1201 creative refinement skills', () => {
   it('preserves the original professional methods, candidate counts and selection contracts', async () => {
     for (const [skill, path, digest] of sourceMethodDigests) {
       const content = await readFile(join('skills', skill, path));
@@ -159,12 +160,13 @@ describe('HuoX creative skill migration', () => {
 
   it('discovers all four native skills and resolves every bundled document link and heading', async () => {
     vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Skill packaging checks cannot access the network'); }));
-    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
-    expect((await huoxAgent.listSkills()).map(skill => skill.name))
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const refinement = creativeAgents['creative-refinement'];
+    expect((await refinement.listSkills()).map(skill => skill.name))
       .toEqual(expect.arrayContaining(creativeSkills.map(skill => skill.name)));
     for (const expected of creativeSkills) {
-      const skill = await huoxAgent.getSkill(expected.name);
-      expect(skill, `${expected.name} must be registered on HuoX`).not.toBeNull();
+      const skill = await refinement.getSkill(expected.name);
+      expect(skill, `${expected.name} must be registered on 专项处理`).not.toBeNull();
       if (!skill) throw new Error(`Missing skill ${expected.name}`);
       const root = resolve(skill.path);
       const main = await readFile(join(root, 'SKILL.md'), 'utf8');
@@ -196,7 +198,7 @@ describe('HuoX creative skill migration', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('loads each creative skill through native tools with the current draft and resource memory', async () => {
+  it('loads each creative skill with the current draft and the supplied positioning report', async () => {
     vi.stubEnv('APP_ENV', 'test');
     vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
     vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44114/v1');
@@ -207,8 +209,7 @@ describe('HuoX creative skill migration', () => {
     const requests: ChatRequest[] = [];
     const calls: ModelToolCall[] = [];
     // Only model responses are scripted. Native skill search, reads, processors and
-    // memory injection execute normally, in isolation. This does NOT validate natural
-    // model routing, creative quality, candidate generation or consent decisions.
+    // input processing execute normally, in isolation.
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url !== 'http://127.0.0.1:44114/v1/chat/completions') {
@@ -218,21 +219,20 @@ describe('HuoX creative skill migration', () => {
       requests.push(body);
       return completion(body, calls.shift(), requests.length);
     }));
-    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const refinement = creativeAgents['creative-refinement'];
     const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
     const storage = new InMemoryStore({ id: 'creative-skills-isolated' });
-    const mastra = new Mastra({ agents: { huoxAgent }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
+    const mastra = new Mastra({ agents: { refinement }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
     try {
-      const memory = await huoxAgent.getMemory();
-      if (!memory) throw new Error('HuoX must expose its native memory');
       const resourceId = 'creative-alice';
-      await memory.createThread({ threadId: 'creative-seed', resourceId });
       const audience = 'CREATIVE_ALICE_AUDIENCE_28ac：初次经营社区咖啡店的店主';
-      await memory.updateWorkingMemory({ threadId: 'creative-seed', resourceId,
-        workingMemory: JSON.stringify({ positioningReport: { coreAudience: audience } }) });
+      const legacyAudience = 'LEGACY_CREATIVE_AUDIENCE_a46e：已经停止采用的旧定位。';
+      const oldResourceMemory = JSON.stringify({ positioningReport: { coreAudience: legacyAudience } });
+      const report = `# 我的账号定位报告\n\n## 核心用户\n${audience}`;
       const memoryStore = await storage.getStore('memory');
       if (!memoryStore) throw new Error('An isolated memory store is required');
-      const initial = (await memoryStore.getResourceById({ resourceId }))!.workingMemory;
+      await memoryStore.updateResource({ resourceId, workingMemory: oldResourceMemory });
       for (const [index, skill] of creativeSkills.entries()) {
         const requestStart = requests.length;
         const draft = `CURRENT_DRAFT_${index}_b814：我开了一家小咖啡店，每天认真做好一杯咖啡。`;
@@ -244,7 +244,7 @@ describe('HuoX creative skill migration', () => {
         );
         const context = new RequestContext();
         context.set(MASTRA_RESOURCE_ID_KEY, resourceId);
-        await huoxAgent.generate(`请做${skill.title}。原稿：${draft}`, {
+        await refinement.generate(`请做${skill.title}。原稿：${draft}\n本轮请参考我的报告：\n${report}`, {
           memory: { thread: `creative-case-${index}`, resource: resourceId },
           requestContext: context,
           maxSteps: 6,
@@ -259,6 +259,7 @@ describe('HuoX creative skill migration', () => {
         for (const request of runRequests) {
           expect(messageText(request)).toContain(draft);
           expect(messageText(request)).toContain(audience);
+          expect(messageText(request)).not.toContain(legacyAudience);
         }
         const runtime = await readFile(join('skills', skill.name, 'references/mastra-runtime.md'), 'utf8');
         const method = await readFile(join('skills', skill.name, skill.method), 'utf8');
@@ -269,11 +270,245 @@ describe('HuoX creative skill migration', () => {
         expect(messageText(runRequests[3])).toContain(runtimeLine);
         expect(messageText(runRequests[4])).toContain(methodLine);
       }
-      // With no update requested by the scripted model, creative reads do not alter
-      // positioning memory. This is not a test of an LLM refusing unauthorized saves.
-      expect((await memoryStore.getResourceById({ resourceId }))!.workingMemory).toBe(initial);
+      expect((await memoryStore.getResourceById({ resourceId }))?.workingMemory).toBe(oldResourceMemory);
     } finally {
       await mastra.shutdown();
     }
   }, 30_000);
+});
+
+const routes = {
+  'language-style': ['an-language-style'],
+  'topic-recommendation': ['an-topic-recommendation'],
+  'personal-ip': ['an-personal-ip', 'an-opening-design'],
+  marketing: ['an-marketing', 'an-opening-design'],
+  'vlog-design': ['an-vlog-design'],
+  'creative-refinement': ['an-opening-design', 'an-prop-design', 'an-situation-design', 'an-content-uplift'],
+  'video-analysis': ['an-video-analysis'],
+  'content-sources': ['an-benchmark-rewrite', 'an-content-fission', 'an-product-selling-points'],
+  'personal-inquiry': ['an-personal-inquiry'],
+} as const;
+
+describe('1201 specialist routing', () => {
+  it('only turns off native specialist titles for hidden delegations', async () => {
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'true');
+    vi.resetModules();
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const requestContext = new RequestContext();
+    requestContext.set(MASTRA_RESOURCE_ID_KEY, 'owner');
+    for (const [id, agent] of Object.entries(creativeAgents)) {
+      requestContext.set(MASTRA_THREAD_ID_KEY, `huox-${id}-${'a'.repeat(64)}`);
+      expect((await agent.getDefaultOptions({ requestContext })).memory?.options?.generateTitle, id).toBe(false);
+      requestContext.set(MASTRA_THREAD_ID_KEY, 'standalone');
+      expect((await agent.getDefaultOptions({ requestContext })).memory?.options?.generateTitle, id).toBe(true);
+    }
+  });
+
+  it('registers each specialist in the service and keeps the positioning consultation independent', async () => {
+    vi.stubEnv('METRICS_ENABLED', 'false');
+    vi.stubEnv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', '');
+    vi.stubEnv('MASTRA_POSTGRES_REQUIRED', 'false');
+    vi.stubEnv('MASTRA_POSTGRES_PASSWORD', '');
+    vi.resetModules();
+    const { mastra } = await import('../src/mastra/index.ts');
+    try {
+      const router = mastra.getAgentById('huox');
+      const children = await router.listAgents();
+      expect(Object.keys(children).sort()).toEqual(Object.keys(routes).sort());
+      expect(await router.listSkills()).toEqual([]);
+      for (const [id, methods] of Object.entries(routes)) {
+        const agent = mastra.getAgentById(id);
+        expect(children[id]).toBe(agent);
+        expect((await agent.listSkills()).map(skill => skill.name).sort()).toEqual([...methods].sort());
+        expect(Object.keys(await agent.listAgents())).toHaveLength(0);
+        expect(await agent.listTools()).not.toHaveProperty('preparePositioningReport');
+        for (const name of methods) {
+          const skill = await agent.getSkill(name);
+          expect(skill?.references).toContain('student-dialogue.md');
+          const content = await readFile(join(skill!.path, 'SKILL.md'), 'utf8');
+          expect(validateSkillContent({ content, directoryName: name }).valid, name).toBe(true);
+          if (['an-personal-ip', 'an-marketing', 'an-topic-recommendation', 'an-video-analysis'].includes(name)) {
+            expect(content).not.toContain('默认路径为 `positioning/定位报告.md`');
+            expect(content).toContain('原深度定位会话');
+          }
+        }
+      }
+      const positioning = mastra.getAgentById('deep-positioning');
+      expect((await positioning.listSkills()).map(skill => skill.name)).toEqual(['an-deep-positioning']);
+      expect(Object.keys(await positioning.listAgents())).toHaveLength(0);
+      expect(await positioning.listTools()).toHaveProperty('preparePositioningReport');
+    } finally {
+      await mastra.shutdown();
+    }
+  });
+
+  it('delegates through the native HuoX tools, loads the chosen skill and delivers the child response', async () => {
+    vi.stubEnv('APP_ENV', 'test');
+    vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
+    vi.stubEnv('CLIPROXY_BASE_URL', 'http://127.0.0.1:44116/v1');
+    vi.stubEnv('CLIPROXY_MODEL', 'local-routing-model');
+    vi.stubEnv('CLIPROXY_API_KEY', 'local-routing-key');
+    vi.stubEnv('MASTRA_MEMORY_GENERATE_TITLE', 'false');
+    vi.resetModules();
+
+    const { huoxAgent } = await import('../src/mastra/agents/huox.ts');
+    const { creativeAgents } = await import('../src/mastra/agents/creative-agents.ts');
+    const { chatgptOpenAIGateway } = await import('../src/mastra/gateways/chatgpt-openai-gateway.ts');
+    const storage = new InMemoryStore({ id: 'specialist-routing' });
+    const mastra = new Mastra({ agents: { huoxAgent, ...creativeAgents }, gateways: { chatgptOpenAI: chatgptOpenAIGateway }, storage, logger: false });
+    const userId = 'a0000000-0000-4000-8000-000000000001';
+    const otherUser = 'b0000000-0000-4000-8000-000000000002';
+    const context = new RequestContext();
+    applyTrustedIdentity(context, { id: userId, userId, sessionId: 'c0000000-0000-4000-8000-000000000003', authMethod: 'bearer', traceId: 'routing-regression' });
+    const memory = (await storage.getStore('memory'))!;
+    const sample = 'STYLE_SOURCE_PRIVATE_8cf';
+    const privatePositioning = 'POSITIONING_PRIVATE_5be';
+    const profile = 'EFFECTIVE_STYLE_c40';
+    await memory.updateResource({ resourceId: userId, workingMemory: JSON.stringify({
+      languageStyleProfile: { authorAndScope: profile }, languageStyleLearning: { sources: [{ originalText: sample }] },
+      positioningReport: { coreAudience: privatePositioning },
+    }) });
+    let sequence = 0;
+    try {
+      const visits = ['personal-inquiry', ...Object.keys(routes)] as Array<keyof typeof routes>;
+      for (const [turn, id] of visits.entries()) {
+        const method = routes[id][0];
+        const requests: ChatRequest[] = [];
+        const current = 'CURRENT_INPUT_' + id;
+        const prompt = '执行以下指定任务：' + current + (id === 'video-analysis' ? ' [附件1]' : '');
+        const answer = '完整交付_' + id + '_' + turn;
+        const actions: Array<ModelToolCall | undefined> = [
+          // A real supervisor suggested too few steps to read the skill and answer.
+          { name: 'agent-' + id, input: { prompt, resourceId: otherUser, maxSteps: 3 } },
+          { name: 'skill', input: { name: method } },
+          { name: 'skill_read', input: { skillName: method, path: 'references/student-dialogue.md' } },
+        ];
+        if (id === 'language-style') actions.push({ name: 'updateWorkingMemory', input: {
+          memory: { languageStyleProfile: { authorAndScope: profile + '_updated' } },
+        } });
+        if (id === 'personal-ip') actions.push({ name: 'readLanguageStyle', input: {} });
+        const reference = id === 'personal-inquiry' ? 'references/exploration-method.md' : 'references/creation-handoff.md';
+        actions.push({ name: 'skill_read', input: { skillName: method, path: reference } });
+        actions.push(undefined, undefined);
+        const frame = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlDEAAAAASUVORK5CYII=';
+        vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const request = new Request(input, init);
+          if (request.url === 'data:image/png;base64,' + frame) {
+            return new Response(Buffer.from(frame, 'base64'), { headers: { 'content-type': 'image/png' } });
+          }
+          if (request.url !== 'http://127.0.0.1:44116/v1/chat/completions') throw new Error('Unexpected routing fixture request');
+          const body = await request.json() as ChatRequest;
+          requests.push(body);
+          return completion(body, actions.shift(), ++sequence, answer);
+        }));
+        const options = { requestContext: context, memory: { resource: userId, thread: 'routing-conversation' }, modelSettings: { maxRetries: 0 } };
+        const response = id === 'video-analysis'
+          ? await huoxAgent.stream([{ role: 'user', content: [
+            { type: 'text', text: current }, { type: 'image', image: 'data:image/png;base64,' + frame, mimeType: 'image/png' },
+          ] }], options)
+          : await huoxAgent.generate(current + '。仅供私人探索：PRIVATE_CASE_' + turn, options);
+        expect(await response.text, id).toBe(answer);
+        expect(actions, id).toHaveLength(0);
+        const parentTools = requests[0].tools!.map(tool => tool.function.name);
+        expect(parentTools.filter(name => name.startsWith('agent-')).sort()).toEqual(Object.keys(routes).map(key => 'agent-' + key).sort());
+        expect(parentTools).not.toContain('updateWorkingMemory');
+        const childTools = requests[1].tools!.map(tool => tool.function.name);
+        expect(childTools).toEqual(expect.arrayContaining(['skill', 'skill_read', 'skill_search']));
+        const catalog = messageText(requests[1]).match(/<available_skills>([\s\S]*?)<\/available_skills>/u)?.[1] ?? '';
+        const names = Array.from(catalog.matchAll(/<name>([^<]+)<\/name>/gu), match => match[1]);
+        expect(names.sort(), id).toEqual([...routes[id]].sort());
+        expect(messageText(requests[0])).not.toContain('<available_skills>');
+        expect(childTools).not.toContain('preparePositioningReport');
+        if (id === 'personal-inquiry' && turn > 0) {
+          expect(messageText(requests[1])).toContain('完整交付_personal-inquiry_0');
+        } else {
+          expect(messageText(requests[1])).not.toContain('完整交付_personal-inquiry_0');
+        }
+        expect(messageText(requests[1])).toContain(current);
+        expect(messageText(requests[1])).not.toContain('PRIVATE_CASE_');
+        // Assert the actual file was delivered to the child model, not just that
+        // skill_read ran. Native tools can report a missing file as a result.
+        const referenceHeading = (await readFile(join('skills', method, reference), 'utf8')).split('\n')[0];
+        expect(JSON.stringify(requests.at(-2)!.messages.at(-1))).toContain(referenceHeading);
+        if (id === 'video-analysis') {
+          expect(messageText(requests[0]), 'HuoX receives the supplied frame').toContain(frame);
+          expect(messageText(requests[1]), 'video specialist receives the supplied frame').toContain(frame);
+        }
+        expect(messageText(requests[3])).toContain('学生');
+        expect(messageText(requests.at(-1)!)).toContain(answer);
+        expect(messageText(requests[0])).not.toContain(sample);
+        expect(requests.map(messageText).join('')).not.toContain(privatePositioning);
+        if (id === 'language-style') {
+          expect(messageText(requests[1])).toContain(sample);
+          expect(JSON.parse((await memory.getResourceById({ resourceId: userId }))!.workingMemory!).languageStyleProfile.authorAndScope)
+            .toBe(profile + '_updated');
+        } else {
+          expect(requests.map(messageText).join('')).not.toContain(sample);
+          if (id === 'personal-ip') expect(messageText(requests[4])).toContain(profile + '_updated');
+        }
+      }
+      expect(await memory.getResourceById({ resourceId: otherUser })).toBeNull();
+      const options = { requestContext: context, memory: { resource: userId, thread: 'mixed-tasks' }, modelSettings: { maxRetries: 0 } };
+      const requests: ChatRequest[] = [];
+      const actions: Array<ModelToolCall | undefined> = [];
+      const frame = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlDEAAAAASUVORK5CYII=';
+      let truncate = false;
+      vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+        const request = new Request(input, init);
+        if (request.url.startsWith('data:image/')) return new Response(Buffer.from(frame, 'base64'), { headers: { 'content-type': 'image/png' } });
+        if (request.url !== 'http://127.0.0.1:44116/v1/chat/completions') throw Error('Unexpected routing request');
+        const body = await request.json() as ChatRequest;
+        requests.push(body);
+        const child = body.tools?.some(t => t.function.name === 'skill');
+        return completion(body, actions.shift(), ++sequence, child ? '子任务正文' : '本轮回复', truncate && child ? 'length' : 'stop');
+      }));
+      const delegate = (id: string, prompt: string): ModelToolCall => ({ name: 'agent-' + id, input: { prompt } });
+      const skill = (name: string): ModelToolCall => ({ name: 'skill', input: { name } });
+      actions.push(delegate('creative-refinement', '只做情境设计，给这句台词找合适场景'), skill('an-situation-design'),
+        { name: 'readLanguageStyle', input: {} }, undefined, undefined);
+      const first = await huoxAgent.stream([{ role: 'user', content: [
+        { type: 'text', text: '附件和 PRIVATE_EXPERIENCE 只用于个人课题。另外只做情境设计。' },
+        { type: 'image', image: 'data:image/png;base64,' + frame, mimeType: 'image/png' },
+      ] }], options);
+      const events = [];
+      for await (const chunk of first.fullStream) events.push(chunk);
+      expect(await first.text).toBe('本轮回复');
+      expect(actions).toHaveLength(0);
+      expect(requests[1].tools?.map(t => t.function.name)).not.toContain('readLanguageStyle');
+      expect(requests[2].tools?.map(t => t.function.name)).toContain('readLanguageStyle');
+      expect(messageText(requests[3])).toContain(profile);
+      for (const request of requests.slice(1,-1)) {
+        expect(messageText(request)).not.toContain('PRIVATE_EXPERIENCE');
+        expect(messageText(request)).not.toContain(frame);
+      }
+      const wire = JSON.stringify(events);
+      expect(wire).toContain('an-situation-design');
+      expect(wire).not.toContain(profile);
+      expect(wire).not.toContain('PRIVATE_EXPERIENCE');
+      expect(wire).not.toContain('# 情境设计');
+      expect(events.at(-1)).toMatchObject({ type: 'finish', payload: { stepResult: { reason: 'stop' } } });
+
+      requests.length = 0;
+      actions.push(delegate('creative-refinement', '继续同一份稿，只做道具设计'), skill('an-prop-design'), undefined, undefined);
+      await huoxAgent.generate('改用道具设计', options);
+      for (const request of requests.slice(1,-1)) {
+        expect(messageText(request)).not.toContain(profile);
+        expect(request.tools?.map(t => t.function.name)).not.toContain('readLanguageStyle');
+      }
+
+      truncate = true;
+      for (const mode of ['stream','generate'] as const) {
+        requests.length = 0;
+        actions.push(delegate('marketing', '写完整获客稿'), undefined, undefined);
+        const run = await huoxAgent[mode]('请写完整获客稿', options);
+        expect(await run.text).toBe('本轮回复');
+        const result = JSON.stringify(requests.at(-1)!.messages.at(-1));
+        expect(result).toContain('已截断');
+        expect(result).toContain('子任务正文');
+        expect(actions).toHaveLength(0);
+      }
+    } finally {
+      await mastra.shutdown();
+    }
+  }, 45_000);
 });

@@ -6,7 +6,7 @@ import { coreAuthMiddleware } from '@mastra/server/auth';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyTrustedIdentity, getTrustedIdentity, huahuoAuth, huahuoAuthMiddleware } from '../src/auth/mastra-auth.js';
 import { readTrustedIdentity, trustedIdentityHeaders } from '../src/auth/trusted-identity.js';
-import { huahuoRagQueryTool } from '../src/mastra/tools/huahuo-rag-query-tool.js';
+import { createHuahuoRagQueryTool, huahuoRagQueryTool } from '../src/mastra/tools/huahuo-rag-query-tool.js';
 import { resolveHuahuoServerBaseUrl } from '../src/server/base-url.js';
 
 const alice = 'a0000000-0000-4000-8000-000000000001';
@@ -147,6 +147,38 @@ describe('Mastra RAG tool identity delegation', () => {
       { query: userId, mode: 'hybrid', topK: 10 }, { requestContext: requestContext(userId) },
     )));
     expect(received.sort()).toEqual([alice, bob]);
+  });
+
+  it('reuses only successful dense verifications for the same caller, run and filters', async () => {
+    vi.stubEnv('HUAHUO_SERVER_BASE_URL', 'http://api-server:3000');
+    const verified: string[] = [];
+    let failOnce = true;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_url, init) => {
+      const { mode, query } = JSON.parse(String(init?.body));
+      if (mode === 'dense') {
+        verified.push(new Headers(init?.headers).get('x-huahuo-user-id')!);
+        if (failOnce) {
+          failOnce = false;
+          return new Response(null, { status: 503 });
+        }
+      }
+      return Response.json({ success: true, traceId: 'fixture-trace',
+        data: { mode, query, results: mode === 'dense' ? [] : [{ documentKey: alice }] } });
+    }));
+    const tool = createHuahuoRagQueryTool(new Map());
+    const read = (userId: string, runId: string, assetKind: 'audio' | 'file' = 'audio') =>
+      tool.execute!({ query: '经历', mode: 'hybrid', topK: 10, filters: { assetKinds: [assetKind] } }, {
+        requestContext: requestContext(userId),
+        agent: { agentId: 'huox', runId, toolCallId: 'read', messages: [], suspend: async () => {} },
+      });
+    await expect(read(alice, 'run-a')).rejects.toThrow();
+    await read(alice, 'run-a');
+    await read(alice, 'run-a');
+    expect(verified).toEqual([alice, alice]);
+    await read(bob, 'run-a');
+    await read(alice, 'run-b');
+    await read(alice, 'run-a', 'file');
+    expect(verified).toEqual([alice, alice, bob, alice, alice]);
   });
 
   it('retains explicit Server base URL validation', () => {

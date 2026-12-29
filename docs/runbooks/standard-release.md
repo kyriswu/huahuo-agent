@@ -21,7 +21,7 @@
 | ConfigMap | `METRICS_ENABLED`、`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 指标走 Pod 私网端口 9464。外发 Trace 仅在显式提供采集地址后启用 |
 | Secret | `MASTRA_POSTGRES_PASSWORD`、所选模型的 API Key | 通过线上凭据管理配置。发布清单和 Git 中只保存 Secret 名称 |
 
-线上 init container 先校验必需配置，再检查 Server 的就绪响应和匿名鉴权拒绝。线上 Agent 强制使用 PostgreSQL，并在开始监听 HTTP 前完成 Mastra 的存储初始化。Kubelet 使用 `/health` 检查 Pod 本身，存储持续可用性和模型调用仍在环境验收中单独验证。
+线上 init container 先校验必需配置，再检查 Server 的就绪响应和匿名鉴权拒绝。线上 Agent 强制使用 PostgreSQL，并在开始监听 HTTP 前完成 Mastra 的存储初始化。Kubelet 使用 `/health` 检查启动和存活，使用 `/readyz` 检查 Pod 是否继续接单。存储持续可用性和模型调用仍在环境验收中单独验证。
 
 ### 网关与网络边界
 
@@ -92,7 +92,13 @@ scripts/kubernetes/deploy.sh test 'sha256:<verified-digest>'
 
 仅更新 ConfigMap 或 Secret 时，环境变量会在新 Pod 启动时加载。同一摘要下的配置轮换需要对已授权 Deployment 执行滚动重启，再跑验收。
 
-首轮为单副本滚动更新，最多短时并存两个 Agent Pod。确认连接池容量和混合版本期间的存储兼容性。Pod 终止宽限为 60 秒，Mastra 的 HTTP 排空与入口的 SSE 超时仍需结合真实长流量验收。
+滚动更新保持 `maxSurge: 1`、`maxUnavailable: 0`。退出中的 Pod 也可能仍占用数据库连接和资源。
+
+缩容和滚动更新使用同一个退出流程。Kubelet 先执行 `/app/release/pod-drain.mjs`，通过 Pod 内回环地址启动排空。此时 `/readyz` 返回 503，`/health` 继续返回 200。已接收的请求、Mastra 原生生成和收尾工作继续完成，新的业务请求返回 `AGENT_DRAINING`（503，允许重试）。同一实例上的 observe 和 abort 在排空期间仍可处理已有运行。Studio 的常驻刷新连接和线程订阅由 Mastra 最后的 HTTP 退出阶段关闭。已经接单的任务全部结束后钩子立即返回，由 kubelet 发送 SIGTERM 并复用 Mastra 的原生退出流程。
+
+Kubernetes 退出宽限为 300 秒，`HUAHUO_POD_DRAIN_TIMEOUT_MS` 由 Deployment 显式设为 270000 ms。Mastra 最后的 HTTP 和工作流排空各使用 5 秒预算，另留清理余量。排空达到时限后记录 `agent.pod.drain_timed_out`，剩余工作可能中断。调整此上限时同步核对退出宽限、滚动发布等待和入口 SSE 超时。业务生成时限沿用各入口现有配置。
+
+首次部署该版本时，正在退出的旧镜像仍按旧规则退出。完整缩容验收应等新镜像就绪后进行。
 
 ## 轻量本地验收
 

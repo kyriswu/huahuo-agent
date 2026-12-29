@@ -15,6 +15,12 @@ describe('Server RAG request limits', () => {
   it('accepts the Server maximum and default search mode', () => {
     expect(ragQueryInputSchema.parse({ query: 'x'.repeat(2000), topK: 50 })).toMatchObject({ mode: 'hybrid', topK: 50 });
   });
+  it('supports explicit asset and date scope without allowing model-supplied account identity',()=>{
+    expect(ragQueryInputSchema.parse({query:'会议',documentKey:'a0000000-0000-4000-8000-000000000001',
+      filters:{assetKinds:['audio'],from:'2026-12-01T00:00:00+08:00',timeField:'created_at'}})).toMatchObject({
+      documentKey:'a0000000-0000-4000-8000-000000000001',filters:{assetKinds:['audio'],timeField:'created_at'}});
+    expect(ragQueryInputSchema.safeParse({query:'会议',filters:{userId:'other'}}).success).toBe(false);
+  });
   it.each([{ query: 'x'.repeat(2001) }, { query: 'search', topK: 51 }])('rejects requests Server would reject before using a provider', input => {
     expect(ragQueryInputSchema.safeParse(input).success).toBe(false);
   });

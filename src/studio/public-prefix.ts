@@ -1,4 +1,6 @@
 import type { Middleware } from '@mastra/core/server';
+import type { Agent } from '@mastra/core/agent';
+import { addStudioSkillLabels, loadStudioSkillLabels } from './skill-labels.js';
 
 /**
  * Native studioBase owns assets and SPA navigation. Mastra currently shares
@@ -19,7 +21,12 @@ export function adaptStudioHtml(html: string, publicPath: string): string {
   return html;
 }
 
-export function createStudioPrefixMiddleware(publicPath: string, studioEnabled = true): Middleware {
+export function createStudioPrefixMiddleware(
+  publicPath: string,
+  studioEnabled = true,
+  skillAgents: readonly Pick<Agent, 'listSkills'>[] = [],
+): Middleware {
+  let skillLabels: ReturnType<typeof loadStudioSkillLabels> | undefined;
   return async (c, next) => {
     const isStudioPath = c.req.path === publicPath || c.req.path.startsWith(`${publicPath}/`);
     if (isStudioPath && !studioEnabled) return new Response(null, { status: 404 });
@@ -28,11 +35,12 @@ export function createStudioPrefixMiddleware(publicPath: string, studioEnabled =
       || !c.res.ok || !c.res.headers.get('content-type')?.includes('text/html')) return;
     try {
       const html = adaptStudioHtml(await c.res.text(), publicPath);
+      const labels = await (skillLabels ??= loadStudioSkillLabels(skillAgents));
       const headers = new Headers(c.res.headers);
       headers.delete('content-length');
       headers.delete('etag');
       headers.set('cache-control', 'no-store');
-      c.res = new Response(html, { status: c.res.status, headers });
+      c.res = new Response(addStudioSkillLabels(html, labels), { status: c.res.status, headers });
     } catch {
       c.res = Response.json({ error: { code: 'STUDIO_PUBLIC_CONFIG_INCOMPATIBLE' } }, { status: 503 });
     }

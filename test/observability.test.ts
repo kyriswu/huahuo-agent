@@ -50,6 +50,20 @@ describe('application observability',()=>{
   expect(()=>telemetryConfig({OTEL_SERVICE_INSTANCE_ID:'https://private/instance'})).toThrow('OTEL_SERVICE_INSTANCE_ID_INVALID');
   expect(()=>telemetryConfig({METRICS_PORT:'0'})).toThrow('METRICS_PORT_INVALID');
  });
+ it('retains Pod drain events and only a nonnegative numeric pending count',()=>{
+  const info=vi.spyOn(console,'info').mockImplementation(()=>undefined);
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>undefined);
+  const logger=new JsonLogger();
+  logger.info('agent.pod.drain_started',{pending:3});
+  logger.info('agent.pod.drain_completed',{pending:0});
+  logger.warn('agent.pod.drain_timed_out',{pending:2});
+  logger.warn('agent.pod.drain_timed_out',{pending:'untrusted'});
+  expect(info.mock.calls.map(([line])=>JSON.parse(line))).toMatchObject([
+    {event:'agent.pod.drain_started',pending:3},{event:'agent.pod.drain_completed',pending:0},
+  ]);
+  expect(JSON.parse(warn.mock.calls[0][0])).toMatchObject({event:'agent.pod.drain_timed_out',pending:2});
+  expect(JSON.parse(warn.mock.calls[1][0])).not.toHaveProperty('pending');
+ });
  it('keeps useful finite log dimensions and safe error frames without invoking getters or leaking content',()=>{
   const lines:string[]=[],canary='PRIVATE_prompt_reply_sql_token_url_314159';
   vi.spyOn(console,'info').mockImplementation(value=>lines.push(String(value)));

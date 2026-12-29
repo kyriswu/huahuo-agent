@@ -11,48 +11,47 @@ The registered `huox` (HuoX) is the primary business-agent entry point. The
 future Huahuo tools should be attached to the primary agent through application
 services.
 
-## Deep positioning and user memory
+## Deep positioning
 
-HuoX includes `skills/an-deep-positioning`, adapted from the supplied skill
-package. It retains the six entry modes, ten deep-consultation subjects,
-quick consultation, and the first-person, thirteen-section account positioning
-report. Ask HuoX “帮我做深度定位”, describe an initial idea to save, resume a
-consultation, or request the saved report. The native `skill_search`, `skill`,
-and `skill_read` tools load its methods and references on demand. HuoX also
-includes the four creative skills described below. It allows up to twenty model
-steps per request by default so loading the methods and saving a report do not
-stop at the framework's five-step default; per-call options can override it.
+Choose **深度定位** in Studio or call the native `deep-positioning` Agent.
+It loads `skills/an-deep-positioning` and retains the six entry modes, ten
+deep consultation subjects, quick consultation, and thirteen-section report.
+Its native Thread Working Memory holds `positioningConsultation` (subject,
+decisions, evidence, and resume point) and `positioningReport` (the consultation
+draft and adoption state). Chat history is scoped to that thread. The model sees
+a recent message window plus this structured state.
 
-HuoX's native `Working Memory` uses the schema in
-`src/mastra/memory/positioning-schema.ts`, with `scope: 'resource'`:
+Give each consultation a distinct thread ID and reuse that ID only to resume
+the same consultation. The authenticated resource ID establishes ownership.
+Deep positioning never loads or updates Resource Working Memory, including
+legacy positioning fields. New conversations carry a purpose marker to prevent
+HuoX and positioning from accidentally sharing a message history.
 
-- `positioningReport` is the current report, with thirteen separately editable
-  narrative fields plus stage, adoption status, and sources. Unknown sections
-  stay unset and are shown as not yet discussed in a complete report.
-- `positioningConsultation` holds the current subject, confirmed material,
-  dependencies, and resume point. An initial saved report does not complete
-  the consultation or adopt the agent's recommendations.
-- `languageStyleProfile` contains the current effective style: a short language
-  world, active expression preferences, scenario differences, and source index.
-- `languageStyleLearning` retains authorized source originals, correction
-  comparisons, candidate/inactive preferences, learning records, and conflicts.
+`updateWorkingMemory` records progress and the current report in the thread.
+`preparePositioningReport` renders the accepted, thirteen-section final blueprint
+for display. Neither operation writes to the business database.
 
-The authenticated user's ID is the resource ID. The same user can continue
-with this memory in a new thread; a different user has a separate resource.
-There is one current positioning report per user resource. Credentials are
-kept in server-owned request context and are not fields in this memory schema.
-Recent message history and title generation retain their existing settings.
+On an explicit request such as “帮我把这个深度定位的这个资料保存下来”, first
+save any approved report changes in the thread. In a separate step,
+`saveDeepPositioning({})` renders the saved sections, including partial drafts,
+and calls `POST /internal/v1/digital-twin/save` on `HUAHUO_SERVER_BASE_URL`.
+The Agent supplies trusted identity and the owned thread ID. The model cannot
+choose a user, dimension, thread or Markdown payload. Only the current report
+and its sources are sent. The consultation state and message history stay local.
 
-The native `updateWorkingMemory` tool accepts an object under `memory` and
-merges changed JSON fields. Saving follows the skill's authorization rules:
-explicit requests and approval of a concrete proposal authorize that change;
-viewing, comparison, and temporary creative choices do not. A save is reported
-only after the native tool succeeds. PostgreSQL supports atomic resource JSON
-merges; a model tool's in-memory test fallback does not prove cross-process
-database concurrency.
+Server migration 0043 and the internal routes must be available first. An
+explicit save replaces the user's current `deep_positioning` Markdown, leaving
+`language_style` intact. Identical retries from the same thread keep the version.
+Only `saved` confirms persistence. On `unconfirmed`, the server outcome is unknown.
+For `request_required`, ask for an explicit save instruction. For `not_ready`,
+first complete the requested report material in the current thread.
+The Server's dimension-specific read API is available for future consumers.
+No profile is automatically injected into a new consultation or HuoX.
 
-Business clients can also read or update this memory using the existing
-authenticated native routes:
+## Working Memory API
+
+The native endpoints use the Agent's memory scope. Requests go through the
+authenticated gateway and use an existing thread owned by the caller:
 
 ```http
 GET /agent/api/memory/threads/{threadId}/working-memory?agentId=huox
@@ -60,98 +59,91 @@ POST /agent/api/memory/threads/{threadId}/working-memory?agentId=huox
 Authorization: Bearer <USER_JWT>
 Content-Type: application/json
 
-{"mode":"merge","workingMemory":"{\"positioningReport\":{\"corePositioning\":\"我的账号定位……\"}}"}
+{"mode":"merge","workingMemory":"{\"languageStyleProfile\":{\"authorAndScope\":\"短视频口播\"}}"}
 ```
 
-The thread must exist and belong to the authenticated resource. The HTTP body
-uses a JSON **string**, unlike the model tool's `memory` object. HTTP merge
-requires a schema-based resource memory and an atomic-merge storage adapter;
-the configured PostgreSQL adapter supports it. Native routes do not treat a
-unscoped internal calls as a user identity. A future background/admin integration
-would need its own explicitly authorized identity mapping.
-The model's memory tool validates the configured schema. Direct native HTTP
-or programmatic memory writes do not enforce this business schema themselves;
-business clients should validate with `huoxWorkingMemorySchema` before writing.
+The HTTP body carries a JSON string. PostgreSQL supports native atomic merge for
+Resource Working Memory. The `deep-positioning` Agent uses the thread's own
+memory, for which the native HTTP endpoint supports replacement. Its model
+`updateWorkingMemory` tool merges field patches in that thread. Serialize turns
+for the same consultation in the product entry point so simultaneous edits do
+not overwrite each other. The model tool validates its schema. Direct callers
+should validate programmatic and HTTP writes with the matching Agent schema.
 
-The package's Python session snapshots, local project files, immutable
-version folders, and SHA receipts are replaced by native current JSON memory.
-Chat messages retain the conversation and tool-call history; there is no claim
-of file-based history or compare-and-swap versioning. Language-style learning
-and maintenance use the two native JSON fields described below. No Python runtime, shell tool,
-extra model provider, or public MCP endpoint is added.
+## Creative agents and the 1201 skills
 
-Run commands from the project root so `./skills/an-deep-positioning` resolves.
-The Docker build copies the same private skill directory to `/app/skills`;
-it is not a publicly served asset directory. The isolated regression is:
+HuoX delegates creative tasks with Mastra's native subagent tools. All nine
+specialists also have direct Agent endpoints. The separate `deep-positioning`
+Agent owns its consultation thread, 13-section report, and report preparation
+tool. The IP method’s upstream fallback consultation is excluded from this host.
+Users enter positioning directly, including a request to adopt a
+personal inquiry. It is registered only at the service root.
 
-```bash
-pnpm exec vitest run test/positioning-memory.test.ts
-```
-
-## Creative skills
-
-HuoX registers four additional native filesystem skills from the supplied
-package. Their complete professional methods, examples, and supporting
-references are bundled under `skills/`; the entry instructions route to the
-matching skill and require its Mastra runtime protocol before applying it.
-No workspace, shell, Python process, extra provider, or external MCP service
-is needed. Docker copies all six skill directories into `/app/skills`.
-
-| Skill | Default delivery and selection | Positioning use |
+| Agent ID | Skill packages | Main deliverable |
 | --- | --- | --- |
-| `an-opening-design` / 开头处理 | Sixteen methods in the original order, three candidates each: 48 total, with a separate two-column table per method. Standalone delivery stops after the candidates; full-draft integration follows the user's request or the skill's explicit full-workflow contract. | Audience-related material only. |
-| `an-content-uplift` / 内容升华 | Offer rational lines, deeper theoretical explanations, and emotional lines at their actual insertion points. After selection, integrate only the selected changes into the latest complete draft. | Audience-related material only. |
-| `an-situation-design` / 情境设计 | Four situations: two addressing the camera/audience, two interacting with people or events while a third party records. Compare audiences and tradeoffs, invite selection, then integrate the selected situation into the complete draft. | Relevant positioning; effective style for its spoken copy, supplied material, and current requirements. |
-| `an-prop-design` / 道具设计 | Three metaphor props, three carrier props, and three preparation props: nine total. Explain presentation, relevance, strengths, and limitations for each; invite selection, then integrate into the complete draft. | Audience-related material only. |
+| `language-style` | `an-language-style` | Author profile, learning, or targeted style edit |
+| `topic-recommendation` | `an-topic-recommendation` | Sourced daily topics across the three pools |
+| `personal-ip` | `an-personal-ip`, `an-opening-design` | Seven-stage personal IP video script |
+| `marketing` | `an-marketing`, `an-opening-design` | Eight-stage marketing video script |
+| `vlog-design` | `an-vlog-design` | Scene plans, selected storyboard, and music references |
+| `creative-refinement` | `an-opening-design`, `an-prop-design`, `an-situation-design`, `an-content-uplift` | One requested operation on the current draft |
+| `video-analysis` | `an-video-analysis` | Diagnosis grounded in the supplied footage, frames, sound, or transcript |
+| `content-sources` | `an-benchmark-rewrite`, `an-content-fission`, `an-product-selling-points` | A rewritten script, distinct extensions of a source, or selling-point report |
+| `personal-inquiry` | `an-personal-inquiry` | Independent research topic, candidates, and exploration questions |
 
-For the three audience-only skills, the source protocol permits audience
-information in `coreAudience`, `audienceNeeds`, `coreValue`,
-`personaAndRelationship`, and `boundariesAndOpenQuestions`; only their relevant
-audience portions may be used. These are model instructions about using the
-injected memory, not field-level access controls. Authentication and resource
-ownership remain enforced by the existing server boundary.
+The service ships all 15 distinct method packages under `skills/`, including
+`an-deep-positioning`. HuoX uses each specialist's description for dispatch.
+HuoX sends each specialist a task prompt containing its authorized source text.
+A numbered attachment marker such as `[附件1]` selects media from the current
+user turn. Each specialist resumes its own thread within the
+parent conversation and uses the parent's resolved user identity. A new
+HuoX conversation starts separate specialist threads. Unadopted inquiry
+results stay within the inquiry task. Publishing tasks consume only material
+the user has authorized for the current work.
 
-Usable current material is sufficient: missing positioning or style does not
-force a new positioning interview. Reuse the newest draft and clear selection
-from the conversation, respect requested local changes, and preserve the
-author's meaning, facts, conditions, and expression strength. A creative choice
-does not become a permanent preference or positioning decision. The original
-opening workflow's two modes are preserved as a calling contract; the broader
-IP/marketing workflow agents themselves are not installed by these skills.
+Document attachments use the existing Agent prepare endpoint to call Server.
+New uploads wait for the ready receipt; an existing resource version is reused.
+HuoX and its assigned specialists use `readChatMaterials` to select an authorized
+document by label, request its summary, read a UTF-16 range or full document
+(with `nextOffset` for longer files), or search keyword matches. Each read pins
+the document version. The model prompt receives the requested text transiently,
+and Mastra memory retains the source IDs and tool receipts. The runtime test
+covers upload preparation, all four read modes, continuation and reused
+attachment and asset references with a deterministic provider fixture.
 
-Opening, uplift, and props do not propose or perform profile maintenance.
-Situation design retains the positioning-maintenance protocol: an actual
-long-term change can be proposed and, within the user's authorization, saved
-as a native `updateWorkingMemory` patch to `positioningReport`. It does not
-claim file snapshots, report-version history, or compare-and-swap protection.
-Situation design can also use the saved effective style within its spoken-copy
-scope. An authorized long-term style correction follows the language-style
-skill's learning protocol; a selected situation or generated draft does not
-automatically authorize learning. Provided material and current requirements
-take precedence within their actual scope.
-Drafts are delivered in the conversation; no draft file or business-content
-save API is connected. The skills must not claim such a save occurred.
+IP stage seven and marketing stage eight load the same opening method that
+refinement uses for standalone opening work. Selling-point development and
+marketing can each start independently. Producers read the permitted portion
+of a supplied positioning report. A writer can use `readLanguageStyle` for
+permitted publishing copy. Within refinement, this applies to situation
+dialogue after loading the situation skill in the current turn. Other refinement
+methods cannot read a previous style tool result. Opening, props, uplift, Vlog,
+inquiry, and video diagnosis use their
+own expression and evidence rules.
 
-Each `references/mastra-runtime.md` documents the host adaptations and the
-source files describe their original professional provenance. The regression
-checks native discovery/loading, reference integrity, preserved method
-content, and memory integration using a simulated model. It does not establish
-that a real model follows every candidate count, adoption rule, or writing
-quality requirement:
+The HuoX stream reports the selected specialist, nested tool names, skill paths,
+parent answer, token usage and finish reason. The native stream projection omits
+child transcripts and repeated step payloads. Truncated replies are labeled as
+partial drafts for continuation.
 
-```bash
-pnpm exec vitest run test/creative-skills.test.ts test/positioning-memory.test.ts
-```
+The 1201 project rules and professional references ship in the existing
+Docker skills layer. Specialists load their skill and supporting material
+on demand. The shared dialogue and handoff sections of the project rules
+are loaded for all creative specialists. Web-enabled tasks use the existing
+Search and Fetch tools. Video analysis is limited to media available to the
+configured model or text actually supplied. Hosted runs deliver work in chat.
+Original WorkBuddy project paths and Python helpers describe its local host.
+A file archive, cross-issue topic ledger, or saved final report is claimed
+only when a connected storage tool has performed that operation.
 
 ## Language style and resource memory
 
-`skills/an-language-style` is registered on HuoX for profile building,
+`skills/an-language-style` is registered on the language-style Agent for profile building,
 continued learning, preference correction/deactivation, checking saved
 evidence, and explicit style writing/editing. It uses the original package's
 learning, application, source classification, and meaning-preservation
 methods. Its former filesystem storage is adapted to the native resource
-schema in `src/mastra/memory/language-style-schema.ts`; the existing positioning
-keys and authentication remain the same.
+schema in `src/mastra/memory/language-style-schema.ts`.
 
 `languageStyleProfile` separates known background, tentative understanding,
 and future expression goals. Active preferences distinguish observed habits
@@ -184,20 +176,15 @@ is reported.
 
 Saving uses native `updateWorkingMemory` with changed fields under `memory`.
 Objects merge; arrays replace completely, so updates must keep valid old
-sources and preferences. The two style fields and two positioning fields
-coexist in one resource JSON. One user has one current style across threads;
-there is no per-account/project store. New fields are optional, so existing
-positioning memory needs no data migration or SQL change.
+sources and preferences. Direct and delegated language-style runs share the
+authenticated user's existing Resource Working Memory. The HuoX memory HTTP
+entry point still uses this schema for existing clients.
 
-The two style fields are a **logical separation**: Mastra injects the entire
-Working Memory, including source originals and learning records, each turn.
-They are not an on-demand archive or physically hidden context. Longer source
-material increases prompt size and model context use. Ordinary application
-is instructed to use the effective profile; learning and specific calibration
-use only relevant evidence. No separate source-retrieval service is added.
-Independent opening design, content uplift, and prop design continue to
-exclude saved personal style even when it is injected; explicit independent
-style edits and situation-design spoken copy follow their own allowed scope.
+The language-style Agent projects both style fields for learning and evidence
+review. The HuoX router receives chat history and exposes delegation tools.
+For eligible writing tasks the read-only style tool returns the effective
+profile of the authenticated author. Source texts, learning records, and
+legacy positioning fields stay out of that tool result.
 
 The Python store's deterministic SHA deduplication/evidence grouping,
 immutable snapshots, expected-hash conflict checks, automatic backup of manual
@@ -226,55 +213,10 @@ the private Server RAG endpoint. Server selects the active index and authorized
 sources. Agent validates the request and response and forwards the verified
 identity and cancellation signal. [Server integration](src/server/README.md)
 
-## Standalone RAG indexing tools
-
-The indexing core provides Markdown normalization and chunking, an
-OpenAI-compatible Embedding client, idempotent document-version state, and a
-PostgreSQL canonical chunk-content store. The mock flows use an in-memory
-implementation of `RagChunkRepositoryPort` to exercise index writes.
-
-Run the local checks and deterministic mock flow with:
-
-```bash
-pnpm run typecheck
-pnpm run build
-pnpm run rag:test
-pnpm run rag:ingest:mock
-```
-
-The mock flow does not need credentials; its hash-derived vectors are test
-fixtures only. PostgreSQL state tables can be applied to the explicitly
-authorized state database with:
-
-```bash
-RAG_STATE_MIGRATION_ALLOW=true pnpm run rag:state:migrate
-```
-
-The original uploaded file remains owned by `huahuo-server` or object storage;
-PostgreSQL stores normalized chunk text and citation metadata.
-
-## Deterministic acceptance
-
-Run the acceptance flow without credentials or external services:
-
-```bash
-pnpm run rag:acceptance:dense:mock
-```
-
-Reports are written to `artifacts/rag-acceptance/`, which is ignored by Git.
-The acceptance verifies application orchestration, stable IDs, idempotency,
-version switching, and failure recovery using in-memory adapters.
-
-For an independent-process PostgreSQL state check, set
-`RAG_STATE_PROCESS_CHECK_ALLOW=true` and run:
-
-```bash
-pnpm run rag:state:process-check -- --scenario=all
-```
-
-This verifies state visibility after a child-process restart, database-backed
-idempotency and lease fencing, and transactional version switching. It does
-not write to an external vector index.
+The Server owns asset and document indexing. Agent forwards approved asset and date
+filters, gives the model original passages and related evidence, and stores
+source references in conversation history. Use the native runtime and RAG contract
+tests to verify this boundary.
 
 ## Development
 
@@ -285,18 +227,18 @@ The Mastra packages are pinned in `package.json` and `pnpm-lock.yaml`:
 
 | Package | Version |
 | --- | --- |
-| `@mastra/core` | `1.85.0` |
-| `@mastra/server` | `1.85.0` |
-| `@mastra/editor` | `0.17.2` |
-| `@mastra/memory` | `1.41.2` |
-| `@mastra/observability` | `1.24.2` |
-| `@mastra/otel-bridge` | `1.6.1` |
-| `@mastra/pg` | `1.37.0` |
-| `mastra` CLI | `1.40.1` |
+| `@mastra/core` | `1.91.0` |
+| `@mastra/server` | `1.91.0` |
+| `@mastra/editor` | `0.18.2` |
+| `@mastra/memory` | `1.45.0` |
+| `@mastra/observability` | `1.25.3` |
+| `@mastra/otel-bridge` | `1.6.7` |
+| `@mastra/pg` | `1.41.1` |
+| `mastra` CLI | `1.44.1` |
 
 Update these packages together and commit `pnpm-lock.yaml` with the version
 changes. Validate upgrades with `pnpm run typecheck`, `pnpm test`,
-`pnpm build --studio`, `pnpm test:studio:built`, and `pnpm run rag:acceptance:dense:mock`.
+`pnpm build --studio`, and `pnpm test:studio:built`.
 Stop the development server before building, because both commands use `.mastra/output`.
 
 ```bash
@@ -333,6 +275,8 @@ agents are not enabled. See the [official Editor guide](https://mastra.ai/docs/s
 Agents default to `deepseek/deepseek-v4-flash` with `MODEL_PROVIDER=deepseek`.
 Set `DEEPSEEK_API_KEY` and `DEEPSEEK_MODEL` (default `deepseek-v4-flash`);
 the existing DeepSeek key also serves the shared Search/Fetch tools.
+If the shell exports an older key, run `env -u DEEPSEEK_API_KEY pnpm dev` from
+the checkout with the project’s local `.env` to use that credential for this process.
 
 The official OpenAI provider remains available with `MODEL_PROVIDER=openai`:
 configure `OPENAI_API_KEY` and `OPENAI_MODEL` (default `gpt-6.1-sol`).
