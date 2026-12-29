@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-huox-context-and-delivery",
-  "baseRevision": "43e400a1d9ef654ae887d5cb8123b08448812bcb",
+  "id": "20261229-huox-structured-delivery",
+  "baseRevision": "02a81e5b1283b4620b836a04bc1637fbaab88703",
   "services": [
     "agent"
   ],

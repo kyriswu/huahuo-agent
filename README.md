@@ -98,6 +98,14 @@ HuoX conversation starts separate specialist threads. Unadopted inquiry
 results stay within the inquiry task. Publishing tasks consume only material
 the user has authorized for the current work.
 
+HuoX assigns the specialist's work in `prompt` and lists any work left for
+the supervisor in `remainingTasks` during the same routing call. An explicit
+empty list allows a single specialist to deliver its answer verbatim. The
+runtime verifies the completed call and exact tool result before sending the
+text through the normal stream and memory path without another model call.
+Private inquiry already owns its standalone reply. Multi-step work, parallel
+calls, incomplete results and tool errors stay with the supervisor.
+
 Document attachments use the existing Agent prepare endpoint to call Server.
 New uploads wait for the ready receipt; an existing resource version is reused.
 HuoX and its assigned specialists use `readChatMaterials` to select an authorized

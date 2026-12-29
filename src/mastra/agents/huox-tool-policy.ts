@@ -9,7 +9,7 @@ import { conversationTurns, historyBudget, huoxHistory } from '../memory/huox-hi
 import { agentModel } from '../model-config.ts';
 import { activityToolsForStep, isActivityTool } from '../tools/asset-activity.js';
 import { recordingToolName } from '../tools/recording-status.js';
-import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
+import { continuedMaterialLabels, delegationTools, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
 
 const taskInputResult = z.object({ type: z.literal('json'), value: taskInputRequest });
@@ -112,6 +112,7 @@ function planTools(args: ProcessInputStepArgs) {
   }
   return {
     activeTools: names,
+    tools: delegationTools(tools, names),
     ...(hint && { systemMessages: [...systemMessages, { role: 'system' as const, content: hint }] }),
     ...(toolChoice !== undefined && { toolChoice }),
     // DeepSeek named tool choice requires disabled thinking throughout that turn.

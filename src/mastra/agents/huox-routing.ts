@@ -1,4 +1,6 @@
 import type { MastraDBMessage } from '@mastra/core/agent';
+import type { ProcessInputStepArgs } from '@mastra/core/processors';
+import { z } from 'zod';
 import { creativeAgents } from './creative-agents.ts';
 
 const specialists = new Map(Object.entries(creativeAgents).map(([id, agent]) => ['agent-' + id, agent.name]));
@@ -6,6 +8,42 @@ const selectionByLabel = new Map([...specialists].map(([toolName, label]) => [la
 
 export function isSpecialistTool(name: string): boolean {
   return specialists.has(name);
+}
+
+// Only the assignment belongs in the child's prompt. The supervisor's
+// remaining work is local to the tool call. Omission never means "done".
+const delegation = z.object({
+  remainingTasks: z.array(z.string()).describe('本次委派以外的工作，逐项列出。[] 会原样展示该 Agent 的答复并立即结束本轮。'),
+  prompt: z.string().min(1).describe('只写交给该 Agent 的任务。同一 Agent 有历史原文，续做时只写改动和新增要求。'),
+});
+
+// Keep Mastra's executors, validation and hooks. The runtime owns identity,
+// memory, system instructions and the specialist's step budget.
+export function delegationTools(tools: ProcessInputStepArgs['tools'], names: string[]) {
+  if (!tools || !names.some(isSpecialistTool)) return tools;
+  const scoped = { ...tools };
+  for (const name of names) {
+    const tool = tools[name];
+    if (isSpecialistTool(name) && tool && typeof tool === 'object')
+      scoped[name] = { ...tool, parameters: delegation };
+  }
+  return scoped;
+}
+
+// Only a single routing call can hand off the whole turn. Parallel calls,
+// prior work, structured output or a preamble keep the supervisor in charge.
+export function directCall({ steps, structuredOutput, state }: ProcessInputStepArgs) {
+  const step = steps[0];
+  if (structuredOutput || steps.length !== 1 || step?.toolCalls.length !== 1 ||
+    step.toolResults.length !== 1 || step.text.trim()) return;
+  const call = step.toolCalls[0]!;
+  const result = step.toolResults[0]!;
+  if (result.toolCallId !== call.toolCallId || result.toolName !== call.toolName || !isSpecialistTool(call.toolName)) return;
+  // Private inquiry already owns its answer. No other tool can follow it.
+  if (call.toolName === 'agent-personal-inquiry') return call.toolCallId;
+  if (state.needsSupervisor) return;
+  const plan = delegation.safeParse(call.input);
+  if (plan.success && plan.data.remainingTasks.length === 0) return call.toolCallId;
 }
 
 export function userMessageText(message: MastraDBMessage): string {
