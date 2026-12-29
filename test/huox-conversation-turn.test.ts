@@ -27,10 +27,10 @@ it('reads an earlier public exchange in this thread under the current owner', as
   const search = (find: string, role?: 'user' | 'assistant', beforeTurn?: number) =>
     readConversationTurn.execute!({ find, role, beforeTurn, offset: 0 }, { agent, requestContext });
   expect(await search('编号')).toEqual({
-    hits: [{ turn: 1, role: 'user', start: 6020, snippet: 'x'.repeat(80) + '编号 WJ-835' }], beforeTurn: null,
+    hits: [{ turn: 1, role: 'user', start: 6020, snippet: 'x'.repeat(80) + '编号 WJ-835', truncated: true }], beforeTurn: null,
   });
   expect(await search('收到', 'user')).toMatchObject({ hits: [] });
-  expect(await search('收到', 'assistant')).toMatchObject({ hits: [{ turn: 1, role: 'assistant', snippet: '收到' }] });
+  expect(await search('收到', 'assistant')).toMatchObject({ hits: [{ turn: 1, role: 'assistant', snippet: '收到', truncated: false }] });
   expect(await search('私有')).toMatchObject({ hits: [] });
   expect(await search('请看资料')).toMatchObject({ hits: [] });
   expect(await search('请核对')).toMatchObject({ hits: [] });
