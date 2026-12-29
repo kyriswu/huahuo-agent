@@ -45,37 +45,19 @@ describe('HuoX model history', () => {
     expect(visible.length).toBeLessThan(48_000);
   });
 
-  it('narrows only the history of a successful recall and keeps the previous exchange and live evidence intact', () => {
+  it('keeps the same model prefix when appending history search results', () => {
     type Prompt = Parameters<typeof huoxHistory>[0];
     const user = (text: string): Prompt[number] => ({ role: 'user', content: [{ type: 'text', text }] });
     const reply: Prompt[number] = { role: 'assistant', content: [{ type: 'text', text: '收到' }] };
-    const old = user('甲'.repeat(15_000));
-    const prior = user('乙'.repeat(7_000) + '上一轮的约束' + '丙'.repeat(7_000));
-    const system: Prompt[number] = { role: 'system', content: 'rules' };
-    const prompt = [system, user('编号 A' + '丁'.repeat(25_000)), reply, old, reply, prior, reply, user('找回编号')];
+    const prompt = [user('编号 A'), reply, user('甲'.repeat(20_000)), reply,
+      user('乙'.repeat(20_000)), reply, user('丙'.repeat(20_000)), reply, user('找回编号')];
+    const prefix = huoxHistory(prompt);
+    expect(prefix[0]).toMatchObject({ role: 'system', content: expect.stringContaining('第 2 轮') });
     const call = { toolName: 'readConversationTurn', toolCallId: 'search' };
     const request: Prompt[number] = { role: 'assistant', content: [{ type: 'tool-call', ...call, input: { find: '编号' } }] };
     const result: Prompt[number] = { role: 'tool', content: [{ type: 'tool-result', ...call,
-      output: { type: 'json', value: { hits: [{ turn: 1, snippet: '编号 A' }], beforeTurn: null } } }] };
-    const live = [...prompt, request, result];
-    const original = structuredClone(live);
-    expect(huoxHistory(prompt)).toContainEqual(old);
-    const visible = huoxHistory(live);
-    expect(visible[0]).toEqual(system);
-    expect(visible[1]).toMatchObject({ role: 'system', content: expect.stringContaining('第 2 轮') });
-    expect(visible.slice(2)).toEqual(live.slice(-5));
-    expect(live).toEqual(original);
-    expect(huoxHistory([...live, reply, user('下一题')])).toContainEqual(old);
-
-    const failed: Prompt[number] = { role: 'tool', content: [{ type: 'tool-result', ...call,
-      output: { type: 'error-text', value: 'failed' } }] };
-    expect(huoxHistory([...prompt, request, failed])).toContainEqual(old);
-    const other = { toolName: 'getAssetInsight', toolCallId: 'other' };
-    const mixed: Prompt = [...prompt,
-      { role: 'assistant', content: [{ type: 'tool-call', ...other, input: {} }] },
-      { role: 'tool', content: [{ type: 'tool-result', ...other, output: { type: 'json', value: {} } }] },
-      request, result];
-    expect(huoxHistory(mixed)).toContainEqual(old);
+      output: { type: 'json', value: { hits: [{ turn: 1, role: 'user', start: 0, snippet: '编号 A', truncated: false }], beforeTurn: null } } }] };
+    expect(huoxHistory([...prompt, request, result])).toEqual([...prefix, request, result]);
   });
 
   it('retains the source of a legacy web result and exposes its full body only during the live turn', () => {
