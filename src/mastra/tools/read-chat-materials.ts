@@ -6,14 +6,18 @@ import { attachmentHandoffKey, chatMaterialTurn, type MaterialRead } from '../ch
 
 export const readChatMaterials = createTool({
   id: 'read-chat-materials',
-  description: '按 labels 读取获准材料。range 和 full 每次选一份文档，full 用 nextOffset 续读。',
+  description: '按资料清单的完整 labels 读取获准材料。跨轮时须明确指定清单中的标签，不能省略轮次。text、image 只能用 mode="summary" 取原文或原图。仅 document 支持 search、range、full，range 和 full 每次选一份文档，full 用 nextOffset 续读。',
   inputSchema: fileReadSelectionSchema.extend({ labels: z.array(z.string().min(1).max(20)).min(1).max(10).optional() }).strict(),
   execute: async ({ labels, ...selection }, context) => {
     const turn = chatMaterialTurn.getStore();
     if (!turn) throw new Error('CHAT_MATERIAL_REFERENCE_REQUIRED');
     const chosen = context?.requestContext?.get(attachmentHandoffKey);
-    const allowed = context?.agent?.agentId === 'huox' ? turn.documents
+    const parent = context?.agent?.agentId === 'huox';
+    if (parent && turn.privateInquiry) throw new Error('CHAT_MATERIAL_REFERENCE_REQUIRED');
+    const allowed = parent ? turn.documents
       : Array.isArray(chosen) ? turn.documents.filter(document => chosen.includes(document.label)) : [];
+    if (!labels && allowed.length > 1 && turn.inherited && !turn.sourceTurn)
+      throw new Error('CHAT_MATERIAL_SELECT_LABELS');
     const documents = labels ? allowed.filter(document => labels.includes(document.label)) : allowed;
     if (!documents.length || labels?.some(label => !documents.some(document => document.label === label)))
       throw new Error('CHAT_MATERIAL_REFERENCE_REQUIRED');

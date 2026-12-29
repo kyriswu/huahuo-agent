@@ -58,3 +58,15 @@ export type DeepSeekSearchInput = z.input<typeof deepseekSearchInputSchema>;
 export type DeepSeekSearchOutput = z.output<typeof deepseekSearchOutputSchema>;
 export type DeepSeekFetchInput = z.input<typeof deepseekFetchInputSchema>;
 export type DeepSeekFetchOutput = z.output<typeof deepseekFetchOutputSchema>;
+
+// The current model call sees the full evidence. A replay only needs the
+// source and its locator. Re-fetch the page to verify a later quotation.
+const receipt = z.union([
+  deepseekFetchOutputSchema.transform(({ title, content }) => ({ title, contentLength: content.length })),
+  deepseekFetchOutputSchema.pick({ title: true }).extend({ contentLength: z.number().int().nonnegative().optional() }),
+  z.object({ results: z.array(deepseekSearchOutputSchema.shape.results.element.pick({ title: true, url: true, date: true })) }),
+]);
+
+export function webReceipt(output: unknown) {
+  return receipt.safeParse(output).data ?? {};
+}

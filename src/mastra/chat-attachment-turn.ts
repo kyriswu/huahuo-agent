@@ -46,12 +46,11 @@ export interface ChatMaterialTurn {
 export const chatMaterialTurn = new AsyncLocalStorage<ChatMaterialTurn>();
 export const attachmentHandoffKey = 'huox.attachmentHandoff';
 
-// Mastra keeps this run's calls and results together. Past reads can be repeated by label.
 export const pastMaterialReads = new ToolCallFilter({ exclude: [materialToolName] });
 
 const readHints = {
   document: '文档查细节用 search，核原文用 range，看概览用 summary，通读用 full',
-  text: '文章和转写用 summary',
+  text: '文章和转写用 summary，kind 为 text 时只支持 summary，直接返回原文',
   image: '查看历史原图用 summary',
 };
 

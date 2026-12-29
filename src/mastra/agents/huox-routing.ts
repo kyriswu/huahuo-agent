@@ -28,7 +28,7 @@ export function isShortContinuation(text: string): boolean {
 }
 
 export function materialLabelsIn(prompt: string): string[] {
-  return [...new Set(Array.from(prompt.matchAll(/\[(资产|附件\d+)\]/gu), match => match[1]!))];
+  return [...new Set(Array.from(prompt.matchAll(/\[((?:第\d+轮)?(?:资产|附件\d+))\]/gu), match => match[1]!))];
 }
 
 /** Find the previous user turn and its actual delegation calls in native history. */

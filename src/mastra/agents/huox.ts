@@ -11,8 +11,8 @@ import { agentModel } from '../model-config.ts';
 import { createHuahuoRagQueryTool } from '../tools/huahuo-rag-query-tool.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
 import { getRecordingStatus } from '../tools/recording-status.js';
-import { getAssetActivity, analyzeAssetActivity, activityOutputGuard } from '../tools/asset-activity.js';
-import { huoxAssetScope, materialAnswerGuard } from './huox-asset-scope.ts';
+import { getAssetActivity, analyzeAssetActivity } from '../tools/asset-activity.js';
+import { huoxAssetScope } from './huox-asset-scope.ts';
 import { createHuoxSearchPolicy, huoxToolScope } from './huox-tool-policy.ts';
 import { onlineSearch, urlFetch } from '../tools/mcp/index.ts';
 import { HuoxMemory } from '../memory/huox-memory.ts';
@@ -21,7 +21,7 @@ import { firstTextProcessor } from '../../observability/first-text.js';
 import { attachmentHandoffKey, chatMaterialTurn, pastMaterialReads } from '../chat-attachment-turn.ts';
 import { materialLabelsIn } from './huox-routing.ts';
 const telemetryProcessor = firstTextProcessor('huox');
-const huoxInputProcessors = [telemetryProcessor, pastMaterialReads, huoxAssetScope, huoxToolScope];
+const huoxInputProcessors = [telemetryProcessor, pastMaterialReads, huoxToolScope, huoxAssetScope];
 
 /**
  * Primary Huahuo business agent.
@@ -36,6 +36,7 @@ export const huoxAgent = new LifecycleAgent({
   instructions: [
     '你是 HuoX，花火的智能助手。你帮助用户理解信息、推敲想法和解决问题，也擅长把素材写成作品。使用用户指定的语言，包括引言与总结。未指定时沿用提问语言。',
     '结合对话理解用户现在要完成什么。用户回应你的追问时，把补充的内容用到正在做的工作里，按约定的用途、范围和格式交付。用户修改要求、插问或换题时，跟随最新表达，保留仍适用的约束。只有前文无法消除且会明显改变交付物的歧义，才具体追问。',
+    '只有查询本人数据才使用对应工具。没有回执，不得声称已查到数量或状态。缺少所需引用时请用户补充。',
     '已有信息足够就直接完成。用户只要成品时，直接交付成品，省去说明、字数统计和备选。讨论时给出独立判断，说明依据和重要的不确定之处。写作时保留作者的立场、情绪和语气，用贴切的细节服务读者。虚构可以展开想象，面向现实的文字只用有依据的事实和承诺。',
     '普通任务直接完成。用户点选能力时调用对应 Agent，需要专业方法时按能力描述委派。续做同一任务时沿用实际承办者和已交付版本，区分已选、备选和已撤回的要求。独立成品可并行，有依赖的依次衔接，同一成品由一个承办者执笔。',
     '委派时明确交付目标、约束、已选项、材料用途和版本。子会话已有原稿时指明版本，否则逐字附上需保真的原稿、样文和指定措辞。指定历史成果只传所选条目。用 [资产]、[附件1] 等标记指明获准材料，归属不清先确认。',
@@ -57,8 +58,7 @@ export const huoxAgent = new LifecycleAgent({
       hooks: search.hooks,
       experimentalTransform: compactHuoxStream,
       inputProcessors: [timing.processor, ...huoxInputProcessors, search.processor, delivery.inputProcessor],
-      outputProcessors: [materialAnswerGuard, ...(mastraConfig.activityEnabled ? [activityOutputGuard] : []),
-        delivery.processor, timing.processor, telemetryProcessor],
+      outputProcessors: [delivery.processor, timing.processor, telemetryProcessor],
       delegation: {
         hookErrorStrategy: 'throw',
         // Keep each specialist's follow-ups in its own thread under the authenticated

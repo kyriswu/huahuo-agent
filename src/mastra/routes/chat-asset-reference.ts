@@ -8,7 +8,7 @@ import { attachmentPointerSchema, ChatAttachmentClient, fileReadResultSchema,
 import { chatAssetReferenceSchema, sourcesInReply } from '../chat-asset-sources.ts';
 import { chatMaterialTurn, type ChatDocument, type ChatMaterialTurn, type LoadedDocument } from '../chat-attachment-turn.ts';
 import { attachmentError } from './chat-attachments.ts';
-import { recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
+import { materialLabelsIn, recentDelegationTurn, selectedSpecialist, userMessageText } from '../agents/huox-routing.ts';
 import { asksRecordingStatus, recordingToolName } from '../tools/recording-status.js';
 
 const pointersSchema = z.array(attachmentPointerSchema.strip()).min(1).max(9);
@@ -33,8 +33,6 @@ const messagesSchema = z.object({
   memory: z.object({ thread: z.union([z.string(), z.object({ id: z.string() })]) }),
 });
 
-const libraryWords = /全库|整个资产库|所有资产|其他资产|across (?:all|the library)/iu;
-
 function belongs(source: MastraDBMessage | undefined, threadId: string, userId: string): source is MastraDBMessage {
   return source?.threadId === threadId && source.resourceId === userId;
 }
@@ -51,45 +49,50 @@ function privateInquirySource(message: MastraDBMessage) {
     selectedSpecialist(userMessageText(message)) === 'agent-personal-inquiry';
 }
 
-async function inheritedMessage(memory: Memory, threadId: string, userId: string) {
+type MaterialSource = {
+  messageId: string;
+  sourceTurn?: number;
+  asset?: z.infer<typeof historyAssetSchema>;
+  pointers: z.infer<typeof historyAttachmentsSchema>;
+  privateInquiry: boolean;
+};
+
+async function inheritedSources(memory: Memory, threadId: string, userId: string) {
   const { messages } = await memory.recall({
-    resourceId: userId, threadId, perPage: false, includeTotal: false, orderBy: { field: 'createdAt', direction: 'DESC' },
+    resourceId: userId, threadId, perPage: false, includeTotal: false, orderBy: { field: 'createdAt', direction: 'ASC' },
   });
   const history = messages.filter(message => belongs(message, threadId, userId))
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  const inquirySources = new Set<string>();
-  const userTurns = history.filter(message => message.role === 'user').reverse();
-  const sourceTurn = (message: MastraDBMessage) => userTurns.findIndex(user => user.id === message.id) + 1;
-  let inquiry = false;
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const sources: MaterialSource[] = [];
+  let sourceTurn = 0;
+  let previousQuery = false;
   for (const message of history) {
-    if (message.role === 'assistant') inquiry ||= recentDelegationTurn([message]).calls.has('agent-personal-inquiry');
-    if (message.role !== 'user') continue;
-    if (inquiry || privateInquirySource(message)) inquirySources.add(message.id);
-    inquiry = false;
-  }
-  const previousUser = history.find(message => message.role === 'user');
-  if (!previousUser) return;
-  const previousQuery = history.slice(0, history.indexOf(previousUser)).some(message =>
-    message.role === 'assistant' && message.content.parts.some(part =>
-      part.type === 'tool-invocation' && part.toolInvocation.toolName === recordingToolName &&
-      part.toolInvocation.state === 'result'));
-  for (const message of history) {
-    if (message.role !== 'user') continue;
-    if (libraryWords.test(userMessageText(message))) break;
-    const continuedRecording = message === previousUser && previousQuery;
-    if (historyAttachments(message).length || historyAssetSchema.safeParse(message.content.metadata?.assetReference).success) {
-      return { message, sourceTurn: sourceTurn(message), continuedRecording, privateInquiry: inquirySources.has(message.id) };
-    }
-    const sourceId = uuid.safeParse(message.content.metadata?.materialSourceMessageId);
-    if (sourceId.success) {
-      const storage = await memory.storage.getStore('memory');
-      const [source] = (await storage?.listMessagesById({ messageIds: [sourceId.data] }))?.messages ?? [];
-      if (source?.role === 'user' && belongs(source, threadId, userId)) {
-        return { message: source, sourceTurn: sourceTurn(source), continuedRecording,
-          privateInquiry: inquirySources.has(message.id) || inquirySources.has(source.id) || privateInquirySource(source) };
+    if (message.role === 'user') {
+      sourceTurn++;
+      previousQuery = false;
+      const asset = historyAssetSchema.safeParse(message.content.metadata?.assetReference);
+      const pointers = historyAttachments(message);
+      if (asset.success || pointers.length) {
+        sources.push({ messageId: message.id, sourceTurn, asset: asset.data, pointers, privateInquiry: privateInquirySource(message) });
       }
+    } else if (message.role === 'assistant') {
+      const prompts = recentDelegationTurn([message]).calls.get('agent-personal-inquiry');
+      if (prompts) {
+        const labels = prompts.flatMap(materialLabelsIn);
+        // A later inquiry can refer to an older source, or to none at all.
+        // Never transfer that scope to the most recent unrelated upload.
+        for (const source of sources) {
+          if (source.sourceTurn === sourceTurn || labels.some(label => label.startsWith('第' + source.sourceTurn + '轮')
+            || (!label.startsWith('第') && source === sources.at(-1)))) source.privateInquiry = true;
+        }
+      }
+      previousQuery ||= message.content.parts.some(part => part.type === 'tool-invocation'
+        && part.toolInvocation.toolName === recordingToolName && part.toolInvocation.state === 'result');
     }
   }
+  // A private handoff never puts those pointers in a shared material catalog.
+  const latest = sources.at(-1);
+  return { sources: latest?.privateInquiry ? [latest] : sources.filter(item => !item.privateInquiry), previousQuery };
 }
 
 // A manifest can be shared by parallel reads of this one resource during this turn only.
@@ -131,7 +134,6 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     const assetPointer = message.metadata?.assetReference;
     const attachmentPointers = message.metadata?.attachments;
     const explicit = assetPointer !== undefined || attachmentPointers !== undefined;
-    if (!explicit && libraryWords.test(userText)) return next();
 
     const requestContext = context.get('requestContext') as RequestContext;
     const identity = getTrustedIdentity(requestContext);
@@ -157,27 +159,16 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
       return Response.json({ error: { code } }, { status: 404 });
     }
 
-    let asset: z.infer<typeof historyAssetSchema> | undefined = parsedAsset.success ? parsedAsset.data : undefined;
-    let pointers: z.infer<typeof historyAttachmentsSchema> = parsedFiles.success ? parsedFiles.data : [];
-    let sourceMessage: MastraDBMessage | undefined;
-    let sourceTurn: number | undefined;
-    let privateInquiry = false;
-    let continuedRecording = false;
-    if (!explicit && thread) {
-      const source = await inheritedMessage(memory, threadId, userId);
-      if (!source) return next();
-      sourceMessage = source.message;
-      sourceTurn = source.sourceTurn;
-      privateInquiry = source.privateInquiry;
-      continuedRecording = source.continuedRecording;
-      const selected = selectedSpecialist(userText);
-      // A new explicit capability does not implicitly select earlier private inquiry material.
-      if (privateInquiry && selected && selected !== 'agent-personal-inquiry') return next();
-      const inherited = historyAssetSchema.safeParse(sourceMessage.content.metadata?.assetReference);
-      if (inherited.success) asset = inherited.data;
-      pointers = historyAttachments(sourceMessage);
-    }
-    if (!asset && !pointers.length) return next();
+    const asset = parsedAsset.data;
+    const pointers = parsedFiles.data ?? [];
+    const { sources, previousQuery } = !explicit && thread
+      ? await inheritedSources(memory, threadId, userId)
+      : { sources: explicit ? [{ messageId: message.id!, asset, pointers, privateInquiry: false }] : [], previousQuery: false };
+    const latest: MaterialSource | undefined = sources.at(-1);
+    if (!latest) return next();
+    const selected = selectedSpecialist(userText);
+    const privateInquiry = latest.privateInquiry;
+    if (privateInquiry && selected && selected !== 'agent-personal-inquiry') return next();
 
     if (explicit) {
       const sourceIds = [...new Set([
@@ -185,15 +176,15 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
         ...pointers.flatMap(item => item.sourceMessageId ? [item.sourceMessageId] : []),
       ])];
       const storage = sourceIds.length ? await memory.storage.getStore('memory') : undefined;
-      const sources = (await storage?.listMessagesById({ messageIds: sourceIds }))?.messages ?? [];
+      const origins = (await storage?.listMessagesById({ messageIds: sourceIds }))?.messages ?? [];
       if (asset?.sourceMessageId) {
-        const origin = sources.find(message => message.id === asset?.sourceMessageId);
+        const origin = origins.find(message => message.id === asset?.sourceMessageId);
         if (!belongs(origin, threadId, userId) || !sourcesInReply(origin).some(hit => hit.documentKey === asset?.contentAssetId))
           return Response.json({ error: { code: 'CHAT_ASSET_REFERENCE_NOT_FOUND' } }, { status: 404 });
       }
       if (pointers.some(pointer => {
         if (!pointer.sourceMessageId) return false;
-        const origin = sources.find(message => message.id === pointer.sourceMessageId);
+        const origin = origins.find(message => message.id === pointer.sourceMessageId);
         return !belongs(origin, threadId, userId) || origin.role !== 'user'
           || !historyAttachments(origin).some(item => item.resourceId === pointer.resourceId);
       })) return Response.json({ error: { code: 'CHAT_ATTACHMENT_NOT_FOUND' } }, { status: 404 });
@@ -202,21 +193,25 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     const client = new ChatAttachmentClient(identity);
     const signal = context.req.raw.signal;
     const turn: ChatMaterialTurn = {
-      messageId: message.id, userText, inherited: !explicit, materialSourceMessageId: sourceMessage?.id,
-      sourceTurn, privateInquiry,
+      messageId: message.id, userText, inherited: !explicit, privateInquiry,
+      ...(!explicit && { materialSourceMessageId: latest.messageId,
+        sourceTurn: sources.length === 1 ? latest.sourceTurn : undefined }),
       documents: [], images: [],
     };
-    // A recording may have no readable body yet. Keep the validated pointer
-    // in this turn and let the status tool check ownership on Server.
-    if (asset && !pointers.length && !privateInquiry && asksRecordingStatus(userText, { continuedRecording })) {
-      turn.recording = { contentAssetId: asset.contentAssetId, userId };
+    // Status is available before transcription. Never guess which of several
+    // assets to query, or load the body to establish whether it is ready.
+    if (latest.asset && !latest.pointers.length && !privateInquiry
+        && sources.every(source => source.asset?.contentAssetId === latest.asset?.contentAssetId)
+        && asksRecordingStatus(userText, { continuedRecording: previousQuery })) {
+      turn.recording = { contentAssetId: latest.asset.contentAssetId, userId };
       if (explicit) turn.assetReference = asset;
       return chatMaterialTurn.run(turn, next);
     }
-    try {
+    async function addSource({ messageId, sourceTurn, asset, pointers }: MaterialSource) {
+      const prefix = sources.length > 1 ? '第' + sourceTurn + '轮' : '';
       if (asset) {
         const { contentAssetId, documentVersion, partRevisionId } = asset;
-        const label = '资产';
+        const label = prefix + '资产';
         const resolve = onDemand(async () => {
           const result = await client.readAsset(contentAssetId, signal);
           if (result.contentAssetId !== contentAssetId) throw new Error('CONTENT_ASSET_REFERENCE_INVALID');
@@ -238,7 +233,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
           kind: documentVersion ? 'document' : 'text', resolve });
       }
       if (pointers.length) {
-        const refs = { threadId, messageId: sourceMessage?.id ?? message.id! };
+        const refs = { threadId, messageId };
         if (explicit) {
           const committed = await client.commit({ ...refs, attachments: pointers }, signal);
           if (committed.attachments.length !== pointers.length) throw new Error('CHAT_ATTACHMENT_INVALID');
@@ -251,7 +246,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
         const items = await Promise.all(pointers.map(async (pointer, index): Promise<ChatDocument> => {
           const { resourceId, documentVersion } = pointer;
           const receipt = turn.attachments?.[index];
-          const label = '附件' + (index + 1);
+          const label = prefix + '附件' + (index + 1);
           const resolve = onDemand(async () => {
             const item = receipt?.kind === 'image' && receipt.url ? receipt
               : await client.read({ ...refs, resourceId }, signal);
@@ -280,6 +275,9 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
           else turn.documents.push(item);
         }
       }
+    }
+    try {
+      for (const source of sources) await addSource(source);
     } catch (error) {
       return attachmentError(error);
     }
