@@ -44,7 +44,9 @@ function planTools(args: ProcessInputStepArgs) {
       && part.toolInvocation.toolName === 'requestTaskInput' && part.toolInvocation.state === 'result');
   const binding = inputRequest?.type === 'tool-invocation' && taskInputRequest.safeParse(inputRequest.toolInvocation.result);
   if (!selected && !turn && binding && binding.success && binding.data.externalResources === false)
-    return { activeTools: [], toolChoice: 'none' as const };
+    return { activeTools: [], toolChoice: 'none' as const, ...(agentModel.startsWith('deepseek/') && {
+      providerOptions: { ...providerOptions, deepseek: { ...providerOptions?.deepseek, thinking: { type: 'enabled' } } },
+    }) };
   const previousTurn = recentDelegationTurn(history);
   const previous = previousTurn.writer ? [previousTurn.writer] : [...previousTurn.calls.keys()];
   const continuing = isShortContinuation(selected ? text.slice(text.indexOf('\n') + 1) : text);
