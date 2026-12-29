@@ -5,7 +5,6 @@ Standalone Mastra + TypeScript Agent Server for the Huahuo system.
 Huahuo business integrations belong under `src/extensions/huahuo/`.
 
 The registered `huox` (HuoX) is the primary business-agent entry point.
-The `weather-agent` and its tool serve as the deterministic smoke-test harness.
 Future Huahuo tools should be attached to the primary agent through application
 services.
 
@@ -251,9 +250,9 @@ Mastra Studio is served at <http://localhost:4111> by the Mastra development com
 ### Agent Editor
 
 `@mastra/editor` is registered on the Mastra instance. Open **Agents → HuoX → Editor**
-to edit instructions and select project tools. HuoX and the weather example keep their
+to edit instructions and select project tools. HuoX keeps its
 code-defined instructions and tools as defaults; the Editor supports stored overrides.
-The RAG, weather, and DeepSeek web tools are registered on Mastra so they are
+The RAG and DeepSeek web tools are registered on Mastra so they are
 available in the editor catalog.
 
 Editor uses the existing `PostgresStore` configured by `MASTRA_POSTGRES_*`; no additional

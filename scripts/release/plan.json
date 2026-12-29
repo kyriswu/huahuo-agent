@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-remove-weather-workflow",
-  "baseRevision": "63019f7b934fe5d3adf6aa5ee564ef6c9ee7020f",
+  "id": "20261229-remove-weather-agent",
+  "baseRevision": "45f9ed52493d7d62184b491692a8fad1fd02ccbb",
   "services": [
     "agent"
   ],
