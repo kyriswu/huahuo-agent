@@ -38,7 +38,7 @@ const levels = ['debug','info','warn','error'] as const;
 const graphOutputCodes = new Set(['ASSET_GRAPH_OUTPUT_TRUNCATED','ASSET_GRAPH_INCOMPLETE_OUTPUT','ASSET_GRAPH_INVALID_JSON',
   'ASSET_GRAPH_INVALID_SCHEMA','ASSET_GRAPH_NO_VALID_TERMS','ASSET_GRAPH_PARTIAL_OUTPUT','ASSET_GRAPH_MODEL_ERROR']);
 type Level = typeof levels[number];
-const knownFiles = new Set(['index.js','index.mjs','index.ts','http-client.ts','request-trace.ts','logging.ts','trace.ts','mastra.ts','tracing.ts','metrics.ts','first-text.ts','huox.ts','weather-agent.ts','observability.test.ts']);
+const knownFiles = new Set(['index.js','index.mjs','index.ts','http-client.ts','request-trace.ts','logging.ts','trace.ts','mastra.ts','tracing.ts','metrics.ts','first-text.ts','huox.ts','observability.test.ts']);
 const nativeStackGetter=Object.getOwnPropertyDescriptor(new Error(),'stack')?.get;
 
 function safeStack(value: unknown): string[] {
@@ -114,7 +114,7 @@ function safeFields(args: unknown[]): Record<string, unknown> {
         const code = typeof err.code === 'string' && errorCodes.has(err.code) ? err.code : 'EXECUTION_FAILED';
         const stack: string[] = [];
         if (Array.isArray(err.stack)) for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(err.stack))) {
-          if ('value' in descriptor && typeof descriptor.value === 'string' && /^at (?:index\.(?:ts|js|mjs)|http-client\.ts|request-trace\.ts|logging\.ts|trace\.ts|mastra\.ts|tracing\.ts|metrics\.ts|first-text\.ts|huox\.ts|weather-agent\.ts|observability\.test\.ts|node:internal|dependency):\d{1,7}:\d{1,7}$/u.test(descriptor.value)) stack.push(descriptor.value);
+          if ('value' in descriptor && typeof descriptor.value === 'string' && /^at (?:index\.(?:ts|js|mjs)|http-client\.ts|request-trace\.ts|logging\.ts|trace\.ts|mastra\.ts|tracing\.ts|metrics\.ts|first-text\.ts|huox\.ts|observability\.test\.ts|node:internal|dependency):\d{1,7}:\d{1,7}$/u.test(descriptor.value)) stack.push(descriptor.value);
           if (stack.length === 6) break;
         }
         result.err = {type, code, stack};
