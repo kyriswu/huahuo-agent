@@ -5,7 +5,6 @@
 `huahuo-agent` 是花火 AI App 的独立 Agent 服务，负责模型调用、工具、记忆和工作流。
 `huahuo-server` 管理用户、笔记、文件和知识库，并提供授权后的检索结果。
 
-当前仓库保留 `src/mastra` 下的天气 Agent、Tool 和 Workflow 作为 smoke test。
 
 ## 服务职责
 
