@@ -50,7 +50,10 @@ function planTools(args: ProcessInputStepArgs) {
     if (isActivityTool(name)) return activity.some(allowed => allowed === name);
     if (name === materialToolName) return !!turn?.documents.length;
     if (isSpecialistTool(name)) return !ambiguous && (!target || (!attempted && name === target));
-    return !turn || (turn.inherited && name === ragToolName);
+    // An ordinary historical reference is available on demand. Only an explicit
+    // selection or private inquiry limits the current turn's external tools.
+    if (!turn) return true;
+    return turn.inherited && (!turn.privateInquiry || name === ragToolName);
   });
   const dailyAnalysis = /哪[几些]天|哪天|连续|逐日|每天|每日|周末|工作日|哪[几些]日|日期|空白日|筛选|which days/iu.test(text);
   const directCount = /多少|总数|数量|几[条个份]|占比|比例|分布|count|how many/iu.test(text);
@@ -85,7 +88,7 @@ function planTools(args: ProcessInputStepArgs) {
   } else if (!usedActivity && !selected && previous.length > 0) {
     hint = '上一轮实际委派：' + previous.map(specialistLabel).join('、') + '。'
       + (ambiguous ? '本轮短指令可能指向不同任务，请用户指明需要续做哪一个。'
-        : '续谈沿用原任务及子会话中的已交付结果，明确的其他任务重新分派。');
+        : '用户补交材料或续改时，按原任务和已选版本继续。新要求按当前用途处理。');
   }
   return {
     activeTools: activityTarget && names.includes(activityTarget) ? [activityTarget] : names,

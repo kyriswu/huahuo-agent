@@ -34,6 +34,7 @@ export interface ChatMaterialTurn {
   privateInquiry?: boolean;
   continuedHandoff?: { toolName: string; labels: string[] };
   materialSourceMessageId?: string;
+  sourceTurn?: number;
   assetReference?: { contentAssetId: string; title?: string; sourceMessageId?: string; documentVersion?: string; partRevisionId?: string };
   recording?: { contentAssetId: string; userId: string; runId?: string; used?: boolean; answer?: string };
   attachments?: Array<AttachmentReceipt & { sourceMessageId?: string; url?: string; documentVersion?: string }>;

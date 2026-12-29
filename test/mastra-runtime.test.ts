@@ -1045,6 +1045,9 @@ describe('Mastra runtime compatibility', () => {
       expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('INQUIRY_ONLY_MATERIAL');
       expect((await send(inquiryThread, '继续')).delegated).toEqual(['agent-personal-inquiry']);
       expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('INQUIRY_ONLY_MATERIAL');
+      const privateTools = parentRequests.at(-1)?.tools?.map(tool => tool.function.name);
+      expect(privateTools).not.toContain('onlineSearch');
+      expect(privateTools).not.toContain('urlFetch');
       // A different task cannot pick up inherited private original material by
       // echoing the old attachment label in a model-generated handoff.
       expect((await send(inquiryThread, '另起 Vlog 任务')).delegated).toEqual(['agent-vlog-design']);
@@ -1336,14 +1339,21 @@ describe('Mastra runtime compatibility', () => {
       const scopedStart = starts.at(-1)!;
       expect(scopedStart.tools?.map(tool => tool.function.name)).toContain('readChatMaterials');
       expect(scopedStart.tools?.map(tool => tool.function.name)).not.toContain('huahuoRagQueryTool');
+      expect(scopedStart.tools?.map(tool => tool.function.name)).not.toContain('onlineSearch');
+      expect(JSON.stringify(scopedStart.messages.at(-1))).toContain('用户本轮提供');
       expect(scopedStart.tool_choice).toBe('auto');
       expect(scopedStart.thinking).toBeUndefined();
       expect(starts[0]?.thinking).toBeUndefined();
       expect(JSON.stringify(modelRequests.at(-1)?.messages.at(-1))).toContain(prefix);
-      const unrelated = await send([{ id: randomUUID(), role: 'user', content: '换个话题，今天星期几？' }]);
+      const unrelated = await send([{ id: randomUUID(), role: 'user', content: '换个话题，联网查一下今天的天气。' }]);
       expect(await unrelated.text()).toContain('独立回答');
       expect(reads).toHaveLength(1);
       const nextPrompt = JSON.stringify(starts.at(-1)!.messages);
+      expect(starts.at(-1)!.tools?.map(tool => tool.function.name)).toEqual(expect.arrayContaining([
+        'onlineSearch', 'urlFetch', 'readChatMaterials',
+      ]));
+      expect(JSON.stringify(starts.at(-1)!.messages.at(-1))).toContain('历史材料（来自第2条用户消息');
+      expect(JSON.stringify(starts.at(-1)!.messages.at(-1))).not.toContain('本轮可用材料');
       expect(nextPrompt).toContain('仅在需要补充资料时调用 readChatMaterials');
       expect(nextPrompt).toContain('文章和转写用 summary');
       expect(nextPrompt).not.toContain('文档查细节');

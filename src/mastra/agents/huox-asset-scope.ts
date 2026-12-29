@@ -107,7 +107,11 @@ export const huoxAssetScope = {
         : message) };
     }
     if (!turn || turn.recording) return;
-    const hint = '本轮可用材料\n' + materialPrompt(turn.documents, turn.images)
+    const source = turn.sourceTurn ? '第' + turn.sourceTurn + '条用户消息' : '此前的消息';
+    const context = turn.inherited
+      ? '历史材料（来自' + source + '，仅在当前任务需要时读取）'
+      : '本轮可用材料（用户本轮提供）';
+    const hint = '\n[花火提供的资料说明] ' + context + '\n' + materialPrompt(turn.documents, turn.images)
       + (turn.privateInquiry ? '个人课题探索材料仅供原任务续谈，不得转交其他任务。' : '');
     const enriched = prompt.map((message, index) => index === latestUser && message.role === 'user'
       ? { ...message, content: [...message.content,

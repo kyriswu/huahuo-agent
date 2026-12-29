@@ -58,6 +58,8 @@ async function inheritedMessage(memory: Memory, threadId: string, userId: string
   const history = messages.filter(message => belongs(message, threadId, userId))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const inquirySources = new Set<string>();
+  const userTurns = history.filter(message => message.role === 'user').reverse();
+  const sourceTurn = (message: MastraDBMessage) => userTurns.findIndex(user => user.id === message.id) + 1;
   let inquiry = false;
   for (const message of history) {
     if (message.role === 'assistant') inquiry ||= recentDelegationTurn([message]).calls.has('agent-personal-inquiry');
@@ -76,14 +78,14 @@ async function inheritedMessage(memory: Memory, threadId: string, userId: string
     if (libraryWords.test(userMessageText(message))) break;
     const continuedRecording = message === previousUser && previousQuery;
     if (historyAttachments(message).length || historyAssetSchema.safeParse(message.content.metadata?.assetReference).success) {
-      return { message, continuedRecording, privateInquiry: inquirySources.has(message.id) };
+      return { message, sourceTurn: sourceTurn(message), continuedRecording, privateInquiry: inquirySources.has(message.id) };
     }
     const sourceId = uuid.safeParse(message.content.metadata?.materialSourceMessageId);
     if (sourceId.success) {
       const storage = await memory.storage.getStore('memory');
       const [source] = (await storage?.listMessagesById({ messageIds: [sourceId.data] }))?.messages ?? [];
       if (source?.role === 'user' && belongs(source, threadId, userId)) {
-        return { message: source, continuedRecording,
+        return { message: source, sourceTurn: sourceTurn(source), continuedRecording,
           privateInquiry: inquirySources.has(message.id) || inquirySources.has(source.id) || privateInquirySource(source) };
       }
     }
@@ -158,12 +160,14 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     let asset: z.infer<typeof historyAssetSchema> | undefined = parsedAsset.success ? parsedAsset.data : undefined;
     let pointers: z.infer<typeof historyAttachmentsSchema> = parsedFiles.success ? parsedFiles.data : [];
     let sourceMessage: MastraDBMessage | undefined;
+    let sourceTurn: number | undefined;
     let privateInquiry = false;
     let continuedRecording = false;
     if (!explicit && thread) {
       const source = await inheritedMessage(memory, threadId, userId);
       if (!source) return next();
       sourceMessage = source.message;
+      sourceTurn = source.sourceTurn;
       privateInquiry = source.privateInquiry;
       continuedRecording = source.continuedRecording;
       const selected = selectedSpecialist(userText);
@@ -199,7 +203,7 @@ export function createChatAssetReferenceMiddleware(agent: Pick<Agent, 'getMemory
     const signal = context.req.raw.signal;
     const turn: ChatMaterialTurn = {
       messageId: message.id, userText, inherited: !explicit, materialSourceMessageId: sourceMessage?.id,
-      privateInquiry,
+      sourceTurn, privateInquiry,
       documents: [], images: [],
     };
     // A recording may have no readable body yet. Keep the validated pointer
