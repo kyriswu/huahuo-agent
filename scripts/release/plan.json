@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-huox-structured-delivery",
-  "baseRevision": "02a81e5b1283b4620b836a04bc1637fbaab88703",
+  "id": "20261229-shared-egress",
+  "baseRevision": "7519b0d607ec2704e8f44f3209fbaf6e19df529b",
   "services": [
     "agent"
   ],
@@ -17,10 +17,8 @@
       "pnpm-lock.yaml",
       ".env.example",
       "Dockerfile",
-      "src/mastra/config.ts",
-      "src/mastra/index.ts",
-      "k8s/base/deployment.yaml",
-      "k8s/overlays/test/deployment.yaml"
+      "scripts/release/egress.mjs",
+      "scripts/release/kubernetes-preflight.mjs"
     ],
     "changes": []
   },
