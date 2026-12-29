@@ -217,9 +217,9 @@ export const getAssetActivity = createTool({
   id: 'getAssetActivity',
   description: '仅用于整个周期的总数、类型或来源分布及占比。分母为零时占比不可用。' + instructions,
   inputSchema: activityWindow.safeExtend({
-    additionalTask: z.string().trim().min(1).max(400).optional().describe('数量、覆盖天数、发生频率由统计回执回答。仅当用户还要求回执以外的独立交付（例如建议、换算或计划）时，填写该额外要求，否则省略。'),
+    responseMode: z.enum(['report', 'report_and_followup']).optional().describe('report 用于报告事实，包括描述记录频率；report_and_followup 用于用户另外要求的后续工作，如写鼓励语、建议、计划或进一步计算。'),
   }), transform, toModelOutput: forModel,
-  execute: async ({ additionalTask, ...input }, context) => {
+  execute: async ({ responseMode, ...input }, context) => {
     const result = await read('getAssetActivity', input, context);
     if (!result) return unavailable;
     const output = { status: 'ok', summary: result.summary, activeDays: result.activeDays, breakdown: breakdown(result.question) } as const;
@@ -227,7 +227,7 @@ export const getAssetActivity = createTool({
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
     else {
       result.grant.answer = requestedCounts(result.question, result.summary, result.activeDays);
-      if (result.grant.answer) result.grant.receiptOnly = !additionalTask;
+      if (result.grant.answer) result.grant.receiptOnly = responseMode === 'report';
     }
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
     return result.grant.answer ? { ...output, answer: result.grant.answer } : output;
