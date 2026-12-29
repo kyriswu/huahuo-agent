@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { CI_PATH, REPOSITORY } from '../../scripts/release/release-events.mjs';
-import { candidate, checkPlan, component, requestedByOwner } from './gate.mjs';
+import { checkPlan, component, requestedByOwner, verifyMainCi } from './gate.mjs';
 import { publish } from './invoke.mjs';
 
 const plan = JSON.parse(readFileSync(new URL('../../scripts/release/plan.json', import.meta.url)));
@@ -41,21 +41,21 @@ test('only the exact Owner publish merge requests automated production approval'
   assert.equal(await check(commit, { ...pr, base: { ...pr.base, ref: 'test' } }), false);
 });
 test('automatic and manual candidates are the same main push', async () => {
-  const result = await candidate(context,plan,reader());
+  const result = await verifyMainCi(context,reader());
   assert.equal(result.ci,'12-1');
-  assert.deepEqual(await candidate({...context,eventName:'workflow_dispatch',trigger:null},plan,reader()),result);
+  assert.deepEqual(await verifyMainCi({...context,eventName:'workflow_dispatch',trigger:null},reader()),result);
 });
 test('reject wrong provenance and stale approvals', async () => {
   for (const patch of [{head_branch:'test'},{event:'pull_request'},{path:'other'},{conclusion:'failure'},
     {head_repository:{full_name:'fork/repo'}},{head_sha:other},{run_attempt:2}]) {
-    await assert.rejects(candidate({...context,trigger:{...run,...patch}},plan,reader()));
+    await assert.rejects(verifyMainCi({...context,trigger:{...run,...patch}},reader()));
   }
-  await assert.rejects(candidate({...context,ref:'refs/heads/test'},plan,reader()));
-  await assert.rejects(candidate(context,plan,reader([run,{...run,id:13,status:'in_progress'}])));
-  await assert.rejects(candidate(context,plan,reader([run],[job],other)),/MAIN_MOVED/);
-  await assert.rejects(candidate(context,plan,reader(),'12-2'),/CI_CHANGED/);
+  await assert.rejects(verifyMainCi({...context,ref:'refs/heads/test'},reader()));
+  await assert.rejects(verifyMainCi(context,reader([run,{...run,id:13,status:'in_progress'}])));
+  await assert.rejects(verifyMainCi(context,reader([run],[job],other)),/MAIN_MOVED/);
+  await assert.rejects(verifyMainCi(context,reader(),'12-2'),/CI_CHANGED/);
   for (const jobs of [[],[job,job],[{...job,conclusion:'skipped'}],[{...job,head_sha:other}]]) {
-    await assert.rejects(candidate(context,plan,reader([run],jobs)),/REQUIRED_JOB_FAILED/);
+    await assert.rejects(verifyMainCi(context,reader([run],jobs)),/REQUIRED_JOB_FAILED/);
   }
 });
 test('block unsafe plans', () => {
@@ -91,7 +91,7 @@ test('disabled, rerun and stale CI cannot invoke cloud', async () => {
     await assert.rejects(publish({...env,...patch},check,call),/NOT_ARMED/);
   }
   await assert.rejects(publish(env,async()=>({sha,ci:'12-2'}),call),/CI_CHANGED/);
-  await assert.rejects(publish(env,()=>candidate(context,plan,reader([run],[job],other)),call),/MAIN_MOVED/);
+  await assert.rejects(publish(env,()=>verifyMainCi(context,reader([run],[job],other)),call),/MAIN_MOVED/);
   assert.equal(calls,0);
 });
 test('only accept a matching, complete receipt', async () => {
