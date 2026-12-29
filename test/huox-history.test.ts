@@ -58,6 +58,11 @@ describe('HuoX model history', () => {
       toolCallId: 'ask', output: { type: 'json', value: { task: '改写成一封英文邮件' } } }] };
     const waiting = huoxHistory([ordinary[0]!, request, assistant, ordinary[2]!]);
     expect(JSON.stringify(waiting.at(-1))).toContain('改写成一封英文邮件');
+    const interrupted = huoxHistory([ordinary[0]!, request, ordinary[2]!]);
+    expect(interrupted.at(-1)).toEqual(waiting.at(-1));
+    const failed: Prompt[number] = { role: 'tool', content: [{ type: 'tool-result', toolName: 'requestTaskInput',
+      toolCallId: 'ask', output: { type: 'error-text', value: 'failed' } }] };
+    expect(huoxHistory([ordinary[0]!, failed, ordinary[2]!]).at(-1)).toEqual(ordinary[2]);
     const completed = huoxHistory([ordinary[0]!, request, assistant, ordinary[2]!, assistant, user('另一个问题')]);
     expect(completed.at(-1)).toEqual(user('另一个问题'));
     expect(completed.at(-2)?.role).toBe('system');

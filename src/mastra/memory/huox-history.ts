@@ -84,11 +84,11 @@ export function huoxHistory(prompt: Prompt): Prompt {
     return note;
   })];
   const current = visible.at(-1);
-  if (current?.role === 'user' && visible.at(-2)?.role === 'assistant' && visible.at(-2) === prompt.at(-2)) {
+  const prior = turns.at(-2);
+  if (current?.role === 'user' && prior && visible.at(-2) === prior.at(-1)) {
     // Only a successful request in the immediately preceding, visible exchange
     // can bind the new input. Its task is conversational data, never authority.
-    const prior = turns.at(-2);
-    const result = prior?.flatMap(message => message.role === 'tool' ? message.content : [])
+    const result = prior.flatMap(message => message.role === 'tool' ? message.content : [])
       .find(part => part.toolName === 'requestTaskInput' && part.output.type === 'json');
     const request = result?.output.type === 'json' && taskInputRequest.safeParse(result.output.value);
     if (request && request.success) {
@@ -105,7 +105,7 @@ export function huoxHistory(prompt: Prompt): Prompt {
     }
     const supplied = turns.at(-3)?.some(message => message.role === 'tool' && message.content.some(
       part => part.toolName === 'requestTaskInput' && part.output.type === 'json' && taskInputRequest.safeParse(part.output.value).success));
-    if (supplied && prior?.at(-1)?.role === 'assistant') {
+    if (supplied && prior.at(-1)?.role === 'assistant' && visible.at(-2) === prompt.at(-2)) {
       visible.splice(visible.length - 1, 0, { role: 'system', content:
         'The earlier request for input was answered in the previous exchange. Interpret the current user message as their current request. Continue an ongoing task only if the user requested multiple inputs or requests continuation now.' });
     }
