@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows:
       - Agent CI
+      - 正式发布 · agent
     types: [completed]
 
 permissions:
@@ -14,7 +15,9 @@ permissions:
 
 jobs:
   notify:
-    if: github.repository == 'kyriswu/huahuo-agent' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'kyriswu/huahuo-agent' && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.workflow_id != 471505308
     environment:
       name: test
       deployment: false
@@ -23,5 +26,21 @@ jobs:
     steps:
       # Pin shared trusted code; never execute the triggering branch or artifacts.
       - uses: kyriswu/huahuo-monitor/.github/actions/notify-auth@f7b5282dfff51d3e4cead0254a31a10073363df8
+        with:
+          github-token: ${{ github.token }}
+
+  notify-production:
+    name: 发送正式部署结果
+    if: >-
+      github.repository == 'kyriswu/huahuo-agent' && github.ref == 'refs/heads/main' &&
+      github.event.action == 'completed' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.workflow_id == 471505308
+    environment:
+      name: test
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: kyriswu/huahuo-monitor/.github/actions/notify-auth@5ff9fe5dd0b6abe9d0835f79ca830449814a29eb
         with:
           github-token: ${{ github.token }}
