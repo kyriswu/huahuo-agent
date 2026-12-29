@@ -52,12 +52,17 @@ function allowed(context: RequestContext | undefined, user: MastraDBMessage | un
 // A grant is created only by HuoX's input processor. Never trust a client-supplied
 // requestContext value as a budget or as permission to read account-wide data.
 const grants = new WeakMap<RequestContext, {
-  runId: string; userId: string; messageId: string; used?: ActivityName; answer?: string; fallback?: string;
+  runId: string; userId: string; messageId: string; used?: ActivityName; answer?: string; fallback?: string; receiptOnly?: boolean;
 }>();
 
 export function activityAnswer(context: RequestContext | undefined, runId: string, empty = false) {
   const grant = context && grants.get(context);
   if (grant?.runId === runId) return grant.answer ?? (empty ? grant.fallback : undefined);
+}
+
+export function activityReceiptOnly(context: RequestContext | undefined, runId: string) {
+  const grant = context && grants.get(context);
+  return grant?.runId === runId && grant.receiptOnly === true;
 }
 
 function isSourceFilter(text: string) {
@@ -187,14 +192,27 @@ function forModel(output: unknown) {
   return { type: 'text', value };
 }
 
-function requestedCounts(question: string, summary: Summary, activeDays: ActiveDays) {
+function requestedCounts(question: string, { summary, activeDays, daily }: ReturnType<typeof summarizeActivity>) {
   if (!/多少|几[条个份]|总数|数量/u.test(question) || /占比|比例|分布|最多|最少|比较|对比|分别占|变化|趋势|相比|多了|少了/u.test(question))
     return;
   const items = Object.entries(labeledCounts(summary)).filter(([label]) => question.includes(label));
   const days = labeledCounts(activeDays);
-  const values = items.map(([label, count]) => `${label} ${count} 条（有新增的创建日 ${days[label]} 天）`);
-  if (!values.length && /资产/u.test(question)) values.push(`共新增 ${summary.total} 条资产（有新增的创建日 ${activeDays.total} 天）`);
-  if (values.length) return `${scopeText(summary)}\n\n${values.join('，')}。`;
+  if (!items.length && !/资产/u.test(question)) return;
+  const metrics = items.length ? items : [['全部资产', summary.total] as const];
+  const lines = metrics.map(([label, count]) => {
+    const all = label === '全部资产';
+    const active = all ? activeDays.total : days[label];
+    const line = all ? `共新增 ${count} 条资产` : `${label} ${count} 条`;
+    const reported = line + `（有新增的创建日 ${active} 天）。`;
+    if (!active) return reported;
+    const indices = daily.flatMap((day, index) => (all ? day.total : labeledCounts(day)[label]!) > 0 ? [index] : []);
+    if (indices.length === 1) return reported + `创建日期为 ${daily[indices[0]!]!.date}。`;
+    const gaps = indices.slice(1).map((day, index) => day - indices[index]!);
+    const min = Math.min(...gaps), max = Math.max(...gaps);
+    return reported + (min === max ? `相邻创建日的日期差最短、最长均为 ${min} 天。`
+      : `相邻创建日的间隔不固定，日期差最短 ${min} 天、最长 ${max} 天。`);
+  });
+  return scopeText(summary) + '\n\n' + lines.join('\n');
 }
 
 // A second model pass can omit matching days or add dates absent from the
@@ -211,14 +229,19 @@ function dateAnswer(question: string, summary: Summary, selected: ReturnType<typ
 export const getAssetActivity = createTool({
   id: 'getAssetActivity',
   description: '仅用于整个周期的总数、类型或来源分布及占比。分母为零时占比不可用。' + instructions,
-  inputSchema: activityWindow, transform, toModelOutput: forModel,
-  execute: async (input, context) => {
+  inputSchema: activityWindow.safeExtend({
+    responseMode: z.enum(['report', 'report_and_followup']).optional().describe('report 用于报告事实，包括描述记录频率；report_and_followup 用于用户另外要求的后续工作，如写鼓励语、建议、计划或进一步计算。'),
+  }), transform, toModelOutput: forModel,
+  execute: async ({ responseMode, ...input }, context) => {
     const result = await read('getAssetActivity', input, context);
     if (!result) return unavailable;
     const output = { status: 'ok', summary: result.summary, activeDays: result.activeDays, breakdown: breakdown(result.question) } as const;
     if (!mastraConfig.activityCodeEnabled && dateLookup.test(result.question))
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
-    else result.grant.answer = requestedCounts(result.question, result.summary, result.activeDays);
+    else {
+      result.grant.answer = requestedCounts(result.question, result);
+      if (result.grant.answer) result.grant.receiptOnly = responseMode !== 'report_and_followup';
+    }
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
     return result.grant.answer ? { ...output, answer: result.grant.answer } : output;
   },

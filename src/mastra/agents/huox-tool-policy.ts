@@ -4,13 +4,15 @@ import type { ToolHooks } from '@mastra/core/tools';
 import { materialToolName, ragToolName } from '../chat-asset-sources.ts';
 import { chatMaterialTurn } from '../chat-attachment-turn.ts';
 import { ragQueryInputSchema } from '../../server/rag-client.js';
-import { historyBudget, huoxHistory } from '../memory/huox-history.ts';
+import { taskInputRequest } from '../tools/request-task-input.ts';
+import { conversationTurns, historyBudget, huoxHistory } from '../memory/huox-history.ts';
 import { agentModel } from '../model-config.ts';
 import { activityToolsForStep, isActivityTool } from '../tools/asset-activity.js';
 import { recordingToolName } from '../tools/recording-status.js';
 import { continuedMaterialLabels, isShortContinuation, isSpecialistTool, recentDelegationTurn, selectedSpecialist,
   specialistLabel, userMessageText } from './huox-routing.ts';
 
+const taskInputResult = z.object({ type: z.literal('json'), value: taskInputRequest });
 const emptyRagOutput = z.object({ type: z.literal('json'), value: z.object({ results: z.tuple([]) }) });
 const searchFinished = '本轮素材检索已结束，请勿再次调用 huahuoRagQueryTool。直接根据已有证据回答，证据不足就说明。用户另有明确要求时，可以继续完成其他任务。';
 
@@ -36,6 +38,13 @@ function planTools(args: ProcessInputStepArgs) {
       return size > historyBudget;
     });
   }
+  const previousMessages = conversationTurns(history).at(-1) ?? [];
+  const inputRequest = previousMessages.filter(message => message.role === 'assistant')
+    .flatMap(message => message.content.parts).find(part => part.type === 'tool-invocation'
+      && part.toolInvocation.toolName === 'requestTaskInput' && part.toolInvocation.state === 'result');
+  const binding = inputRequest?.type === 'tool-invocation' && taskInputRequest.safeParse(inputRequest.toolInvocation.result);
+  if (!selected && !turn && binding && binding.success && binding.data.externalResources === false)
+    return { activeTools: [], toolChoice: 'none' as const };
   const previousTurn = recentDelegationTurn(history);
   const previous = previousTurn.writer ? [previousTurn.writer] : [...previousTurn.calls.keys()];
   const continuing = isShortContinuation(selected ? text.slice(text.indexOf('\n') + 1) : text);
@@ -51,7 +60,8 @@ function planTools(args: ProcessInputStepArgs) {
 
   // The current task can become private even if the material was ordinary
   // or absent. Re-evaluate after an automatic delegation, before its result is used.
-  const awaitingReply = steps.some(step => step.toolResults.some(result => result.toolName === 'requestTaskInput'));
+  const awaitingReply = steps.some(step => step.toolResults.some(result => result.toolName === 'requestTaskInput'
+    && taskInputResult.safeParse(result.output).success));
   const inquiryCalled = steps.some(step => step.toolCalls.some(call => call.toolName === 'agent-personal-inquiry'));
   if (inquiryCalled || awaitingReply) return { activeTools: [], toolChoice: 'none' as const };
   const privateInquiry = target === 'agent-personal-inquiry';

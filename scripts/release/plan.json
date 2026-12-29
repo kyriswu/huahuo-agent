@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-huox-session-grounding",
-  "baseRevision": "016359ec7b0bc6b708adac96b32f1711ce2b5967",
+  "id": "20261229-huox-resolve-accepted-input",
+  "baseRevision": "6af255786c7c2ff75079a2c40f92adc5fb3e02fb",
   "services": [
     "agent"
   ],
