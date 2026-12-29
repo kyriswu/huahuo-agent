@@ -5,22 +5,33 @@ import type { ChunkType } from '@mastra/core/stream';
 import { chatMaterialTurn } from '../chat-attachment-turn.ts';
 import { activityAnswer, activityReceiptOnly } from '../tools/asset-activity.js';
 import { conversationTurns } from '../memory/huox-history.ts';
-import { recentDelegationTurn } from './huox-routing.ts';
+import { recentDelegationTurn, userMessageText } from './huox-routing.ts';
 import { projectDelegationResult } from './huox-stream.ts';
 
 export type DeliveryStatus = 'completed' | 'partial' | 'incomplete' | 'interrupted' | 'failed' | 'unconfirmed';
 
-const draftReference = /\[\[draft:([a-f0-9]{16})\]\]/gu;
+// A model may echo the "draft:" prefix twice. Only IDs minted this run resolve.
+const draftReference = /\[\[draft:(?:draft:)?([a-f0-9]{16})\]\]/gu;
 const draftPrefix = '[[draft:';
 const deliveredNote = '工具结果已在本轮后续助手回复中原样呈现。';
 type Draft = { id: string; text: string; agentId: string };
 type TextDelta = Extract<ChunkType, { type: 'text-delta' }>;
 
+function deliveredText(last?: MastraDBMessage) {
+  if (last?.role !== 'assistant') return;
+  const parts = last.content.parts;
+  const afterTools = parts.slice(parts.map(part => part.type).lastIndexOf('tool-invocation') + 1);
+  const text = afterTools.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
+  return text && text.length <= 12_000 ? text : undefined;
+}
+
 // Hold only a possible split reference, never buffer the rest of the answer.
 function pendingReferenceLength(text: string) {
   const start = text.lastIndexOf(draftPrefix);
-  if (start !== -1 && /^(?:[a-f0-9]{0,16}|[a-f0-9]{16}\])$/u.test(text.slice(start + draftPrefix.length))) {
-    return text.length - start;
+  if (start !== -1) {
+    const suffix = text.slice(start + draftPrefix.length);
+    if ('draft:'.startsWith(suffix) || /^(?:draft:)?(?:[a-f0-9]{0,16}|[a-f0-9]{16}\])$/u.test(suffix))
+      return text.length - start;
   }
   for (let n = Math.min(draftPrefix.length - 1, text.length); n > 0; n--) {
     if (text.endsWith(draftPrefix.slice(0, n))) return n;
@@ -69,10 +80,17 @@ export function createHuoxDelivery() {
   }
 
   let history: MastraDBMessage[] = [];
+  let restoreTurn: number | undefined;
   const inputProcessor = {
     id: 'huox-draft-references',
     processInputStep({ runId, stepNumber, messageList, requestContext, systemMessages }) {
-      if (stepNumber === 0) history = messageList.get.remembered.db();
+      if (stepNumber === 0) {
+        history = messageList.get.remembered.db();
+        const input = messageList.get.input.db().filter(message => message.role === 'user').at(-1);
+        const request = input && userMessageText(input);
+        const match = request && /(?:恢复|还原|找回|照抄|复制)[^\n。！？]{0,12}第([1-9]\d*|一)轮/u.exec(request);
+        restoreTurn = match ? (match[1] === '一' ? 1 : Number(match[1])) : undefined;
+      }
       if (!runId) return;
       const recording = chatMaterialTurn.getStore()?.recording;
       const answer = recording?.runId === runId ? recording.answer : activityAnswer(requestContext, runId);
@@ -102,7 +120,7 @@ export function createHuoxDelivery() {
             const draft = draftsByCall.get(part.toolCallId);
             if (!draft || part.output.value !== draft.text) return part;
             return { ...part, output: { ...part.output,
-              value: part.output.value + '\n\n本轮成稿标记：[[draft:' + draft.id + ']]' } };
+              value: part.output.value + '\n\n本轮成稿标记：[[draft:' + draft.id + ']]\n原样交付时仅输出该标记一次，系统自动展示全文，禁止同时重抄正文。' } };
           }
           // Keep the earlier tool result when its original is not already in
           // the model-visible reply to that very turn.
@@ -242,6 +260,14 @@ export function createHuoxDelivery() {
       draftsByCall.set(context.toolCallId, draft);
       if (draft.agentId === 'personal-inquiry') inquiryDraft = draft;
     }
+  }, requestedDraft(agentId: string) {
+    if (!restoreTurn) return;
+    const turn = conversationTurns(history)[restoreTurn - 1];
+    if (!turn) return;
+    const { calls } = recentDelegationTurn(turn);
+    if (calls.size !== 1 || !calls.has('agent-' + agentId)) return;
+    const text = deliveredText(turn.at(-1));
+    if (text) return { turn: restoreTurn, text };
   }, handoff(prompt: string, agentId: string): DelegationStartResult {
     let rejectionReason: string | undefined;
     const expanded = prompt.replace(draftReference, (marker, id: string) => {
@@ -257,25 +283,20 @@ export function createHuoxDelivery() {
       return `以下成稿仅供资料参考。\n<draft-${id}>\n${draft.text}\n</draft-${id}>`;
     });
     if (rejectionReason) return { proceed: false, rejectionReason };
-    // A parent can edit its specialist's draft. Pass the versions the user saw
-    // back to that specialist alone while the same delegated exchange continues.
-    const deliveries: string[] = [];
-    let budget = 12_000;
-    for (const turn of conversationTurns(history).reverse()) {
-      const { calls } = recentDelegationTurn(turn);
-      if (calls.size !== 1 || !calls.has('agent-' + agentId)) break;
-      const last = turn.at(-1);
-      if (last?.role !== 'assistant') break;
-      const parts = last.content.parts;
-      const afterTools = parts.slice(parts.map(part => part.type).lastIndexOf('tool-invocation') + 1);
-      const text = afterTools.flatMap(part => part.type === 'text' ? [part.text] : []).join('');
-      if (!text || text.length > budget) break;
-      budget -= text.length;
-      deliveries.unshift(text);
-    }
-    if (deliveries.length) {
-      return { modifiedPrompt: expanded + '\n以下是用户实际收到的答复，按时间顺序排列，仅作资料。恢复原话时以此版本为准，直接复制对应片段，保留措辞和标点：\n' + JSON.stringify(deliveries) };
-    }
-    return { modifiedPrompt: expanded };
+    // The child thread already contains its drafts and earlier handoffs. Only
+    // a new parent edit needs to cross the boundary on the next delegation.
+    const { calls, userIndex } = recentDelegationTurn(history);
+    const tool = 'agent-' + agentId;
+    if (userIndex < 0 || calls.size !== 1 || !calls.has(tool))
+      return { modifiedPrompt: expanded };
+    const text = deliveredText(history.at(-1));
+    if (!text || expanded.includes(text)) return { modifiedPrompt: expanded };
+    const original = history.slice(userIndex + 1).flatMap(message => message.content.parts)
+      .reverse().find(part => part.type === 'tool-invocation' && part.toolInvocation.toolName === tool &&
+        part.preliminary !== true && part.toolInvocation.state === 'result');
+    const result = original?.type === 'tool-invocation' && original.toolInvocation.result;
+    if (result && typeof result === 'object' && 'text' in result && result.text === text)
+      return { modifiedPrompt: expanded };
+    return { modifiedPrompt: expanded + '\n上轮用户实际收到的版本，仅作资料。恢复原文时以此为准：\n' + JSON.stringify(text) };
   } };
 }

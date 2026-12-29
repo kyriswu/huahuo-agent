@@ -65,7 +65,10 @@ function planTools(args: ProcessInputStepArgs) {
   const awaitingReply = steps.some(step => step.toolResults.some(result => result.toolName === 'requestTaskInput'
     && taskInputResult.safeParse(result.output).success));
   const inquiryCalled = steps.some(step => step.toolCalls.some(call => call.toolName === 'agent-personal-inquiry'));
-  if (inquiryCalled || awaitingReply) return { activeTools: [], toolChoice: 'none' as const };
+  // Some providers can emit the hidden input tool despite named tool choice.
+  // Its error result is not an accepted request. Stop after one failed retry.
+  const repeatedRequest = steps.filter(step => step.toolCalls.some(call => call.toolName === 'requestTaskInput')).length >= 2;
+  if (inquiryCalled || awaitingReply || repeatedRequest) return { activeTools: [], toolChoice: 'none' as const };
   const privateInquiry = target === 'agent-personal-inquiry';
   const recording = turn?.recording;
   if (recording && stepNumber === 0) recording.runId = runId;
@@ -75,7 +78,10 @@ function planTools(args: ProcessInputStepArgs) {
   const available = activeTools ?? Object.keys(tools ?? {});
   const activity = !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
     ? activityToolsForStep(requestContext, runId, user, history) : [];
+  const offerResults = !target && !ambiguous && !turn?.privateInquiry && !recording
+    && (turn?.documents.some(document => document.contentAssetId) || /洞察|纲要|总结|摘要|模板|大纲|outline|insight/iu.test(text));
   const names = available.filter(name => {
+    if (name === 'getAssetInsight' || name === 'getAssetSummary') return offerResults;
     if (name === 'requestTaskInput') return !target && !ambiguous && !turn?.privateInquiry && !recording;
     if (name === 'readConversationTurn') return !target && args.state.offerHistory === true && !turn?.privateInquiry;
     if (name === recordingToolName) return !!recording && !target;
@@ -91,7 +97,9 @@ function planTools(args: ProcessInputStepArgs) {
       : turn || target || activity.length ? 'auto' as const : undefined;
   const usedActivity = steps.some(step => step.toolCalls.some(call => isActivityTool(call.toolName)));
   let hint: string | undefined;
-  if (activity.length > 0) {
+  if (target && previous.length === 1 && previous[0] === target && !attempted) {
+    hint = '同一专项保留了已交付的原文。委派只传本次修改要求、版本和新增资料，省略其已有的整篇稿件。';
+  } else if (activity.length > 0) {
     hint = '仅当用户要查询本人资产统计时，先调用一次统计工具，按指定天数传 days，依据实际结果回答并注明时区。'
       + (activity.length === 2 ? '逐日筛选用 analyzeAssetActivity，按来源用 d.bySource，按类型用 d.byKind。'
         : '当前只提供周期总览。');

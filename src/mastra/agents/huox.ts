@@ -13,11 +13,13 @@ import { requestTaskInput } from '../tools/request-task-input.ts';
 import { readConversationTurn } from '../tools/read-conversation-turn.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
 import { getRecordingStatus } from '../tools/recording-status.js';
+import { getAssetInsight, getAssetSummary } from '../tools/asset-results.ts';
 import { getAssetActivity, analyzeAssetActivity } from '../tools/asset-activity.js';
 import { huoxAssetScope } from './huox-asset-scope.ts';
 import { createHuoxSearchPolicy, huoxToolScope } from './huox-tool-policy.ts';
 import { onlineSearch, urlFetch } from '../tools/mcp/index.ts';
 import { HuoxMemory } from '../memory/huox-memory.ts';
+import { requestedDraftKey } from '../memory/delegation-history.ts';
 import { huoxWorkingMemorySchema } from '../memory/language-style-schema.ts';
 import { firstTextProcessor } from '../../observability/first-text.js';
 import { attachmentHandoffKey, chatMaterialTurn, pastMaterialReads } from '../chat-attachment-turn.ts';
@@ -70,6 +72,7 @@ export const huoxAgent = new LifecycleAgent({
           const { resourceId, threadId, primitiveId, requestContext, prompt } = context;
           const handoff = delivery.handoff(prompt, primitiveId);
           if (handoff.proceed === false) return handoff;
+          requestContext.set(requestedDraftKey, delivery.requestedDraft(primitiveId));
           await timing.start(context);
           const turn = chatMaterialTurn.getStore();
           if (turn) {
@@ -144,6 +147,8 @@ export const huoxAgent = new LifecycleAgent({
     readConversationTurn,
     requestTaskInput,
     getRecordingStatus,
+    getAssetInsight,
+    getAssetSummary,
     onlineSearch,
     urlFetch,
   }),

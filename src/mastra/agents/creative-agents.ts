@@ -3,6 +3,7 @@ import type { AgentConfig } from '@mastra/core/agent';
 import { LifecycleAgent } from '../lifecycle-agent.js';
 import { MASTRA_RESOURCE_ID_KEY, MASTRA_THREAD_ID_KEY } from '@mastra/core/request-context';
 import { ConversationMemory, isHuoxDelegationThread } from '../memory/conversation-memory.ts';
+import { delegationHistory } from '../memory/delegation-history.ts';
 
 import { refinementStyle } from './refinement-style.ts';
 import { firstTextProcessor } from '../../observability/first-text.ts';
@@ -62,7 +63,7 @@ function specialist({ id, name, description, methods, task, tools, memory }: Spe
       const options = isHuoxDelegationThread(thread) ? { ...chatMemory, generateTitle: false } : chatMemory;
       return { maxSteps: creativeAgentMaxSteps, memory: { thread, resource, options } };
     },
-    inputProcessors: [telemetry, pastMaterialReads, attachmentHandoff,
+    inputProcessors: [telemetry, pastMaterialReads, delegationHistory, attachmentHandoff,
       ...(id === 'creative-refinement' ? [refinementStyle] : []),
     ],
     outputProcessors: [telemetry],

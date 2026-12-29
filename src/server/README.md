@@ -65,6 +65,21 @@ tool resolves trusted identity at the Mastra boundary and passes it alongside
 business input and the abort signal. `rag-evidence.ts` prepares a single
 representation of original evidence and merges adjacent overlapping source
 ranges from the same document revision.
+
+The read-only tools use the same trusted private Server origin. For a selected
+post, `getAssetInsight` reads the saved germination part. `getAssetSummary`
+reads the saved outline by default. When given a template title or key, it
+selects the latest successful run for the current source revision from
+`ai-outline-results` and checks the asset, source, scene, run, key and template
+version. An absent match never starts generation or substitutes another
+template. These GET requests share an eight-second deadline per tool call.
+
+`readConversationTurn` reads the authenticated parent thread held by the
+running agent. Pass `find` without a turn to locate literal matches in older
+visible exchanges, then `turn` and `role` to read the original. It excludes
+private inquiries and the current turn. Server's account-wide message search
+does not accept a conversation filter, so this operation stays local.
+
 `StudioIdentityClient` shares the HTTP layer for existing login/SMS endpoints,
 explicitly permits anonymous authentication there and retains idempotency keys.
 Login/SMS use the default 20-second budget and propagate request cancellation.

@@ -70,7 +70,7 @@ export function huoxHistory(prompt: Prompt): Prompt {
     }
   }
   const visible: Prompt = [...history.slice(0, first), ...recentTurns(turns, historyBudget, (turn, number, remaining) => {
-    const note: Prompt = [{ role: 'system', content: `第 ${number} 轮及更早的历史已折叠。需要原话时用 readConversationTurn 按轮次读取。私有任务请原专项回看。` }];
+    const note: Prompt = [{ role: 'system', content: `第 ${number} 轮及更早的历史已折叠。需要原话时用 readConversationTurn 按轮次读取，不知道轮次时先传 find 搜关键词。私有任务请原专项回看。` }];
     // Keep both ends of the boundary exchange when there is room. Never
     // truncate an invocation/result pair or replay an incomplete tool call.
     const limit = Math.min(2000, Math.floor((remaining - 512) / 8));
