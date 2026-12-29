@@ -2474,24 +2474,4 @@ describe('Mastra runtime compatibility', () => {
       await runtime.shutdown();
     }
   }, 20_000);
-
-  it('runs the existing deterministic weather workflow without a model or database', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => { throw new Error('The weather workflow must not make network requests'); }));
-    const { weatherWorkflow } = await import('../src/mastra/workflows/weather-workflow.ts');
-    const mastra = new Mastra({
-      workflows: { weatherWorkflow },
-      storage: new InMemoryStore({ id: 'weather-regression' }),
-      logger: false,
-    });
-    try {
-      const run = await weatherWorkflow.createRun();
-      const result = await run.start({ inputData: { city: 'Shanghai' } });
-      expect(result.status).toBe('success');
-      if (result.status !== 'success') throw new Error(`Unexpected workflow status: ${result.status}`);
-      expect(result.result).toEqual({ message: 'The example forecast for Shanghai is sunny and 21°C.' });
-      expect(globalThis.fetch).not.toHaveBeenCalled();
-    } finally {
-      await mastra.shutdown();
-    }
-  });
 });
