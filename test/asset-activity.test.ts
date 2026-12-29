@@ -96,10 +96,10 @@ it('isolates simultaneous HuoX reads and denies other agents and replayed grants
   });
   const context = contexts[0]!;
   for (const override of [{ agentId: 'personal-inquiry' }, { resourceId: second.userId }, { runId: randomUUID() }]) {
-    expect(await getAssetActivity.execute!({ days: 7 }, { ...context, agent: { ...context.agent, ...override } }))
+    expect(await getAssetActivity.execute!({ days: 7, delivery: { kind: 'statistics' } }, { ...context, agent: { ...context.agent, ...override } }))
       .toEqual({ status: 'unavailable' });
   }
-  const results = await Promise.all(contexts.map(ctx => getAssetActivity.execute!({ days: 7 }, ctx)));
+  const results = await Promise.all(contexts.map(ctx => getAssetActivity.execute!({ days: 7, delivery: { kind: 'statistics' } }, ctx)));
   expect(results).toMatchObject([{ status: 'ok', summary: { total: 25 } }, { status: 'ok', summary: { total: 0 } }]);
   expect(await analyzeAssetActivity.execute!({ days: 7, code: 'd => d.total > 0' }, context))
     .toEqual({ status: 'unavailable' });
