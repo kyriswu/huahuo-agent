@@ -381,7 +381,7 @@ describe('1201 specialist routing', () => {
         const answer = '完整交付_' + id + '_' + turn;
         const actions: Array<ModelToolCall | undefined> = [
           // A real supervisor suggested too few steps to read the skill and answer.
-          { name: 'agent-' + id, input: { prompt, resourceId: otherUser, maxSteps: 3 } },
+          { name: 'agent-' + id, input: { remainingTasks: [], prompt, resourceId: otherUser, maxSteps: 3 } },
           { name: 'skill', input: { name: method } },
           { name: 'skill_read', input: { skillName: method, path: 'references/student-dialogue.md' } },
         ];
@@ -391,7 +391,8 @@ describe('1201 specialist routing', () => {
         if (id === 'personal-ip') actions.push({ name: 'readLanguageStyle', input: {} });
         const reference = id === 'personal-inquiry' ? 'references/exploration-method.md' : 'references/creation-handoff.md';
         actions.push({ name: 'skill_read', input: { skillName: method, path: reference } });
-        actions.push(undefined, undefined);
+        actions.push(undefined);
+        const expectedCalls = actions.length;
         const frame = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlDEAAAAASUVORK5CYII=';
         vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
           const request = new Request(input, init);
@@ -411,6 +412,7 @@ describe('1201 specialist routing', () => {
           : await huoxAgent.generate(current + '。仅供私人探索：PRIVATE_CASE_' + turn, options);
         expect(await response.text, id).toBe(answer);
         expect(actions, id).toHaveLength(0);
+        expect(requests, id).toHaveLength(expectedCalls);
         const parentTools = requests[0].tools!.map(tool => tool.function.name);
         expect(parentTools.filter(name => name.startsWith('agent-')).sort()).toEqual(Object.keys(routes).map(key => 'agent-' + key).sort());
         expect(parentTools).not.toContain('updateWorkingMemory');
@@ -431,13 +433,14 @@ describe('1201 specialist routing', () => {
         // Assert the actual file was delivered to the child model, not just that
         // skill_read ran. Native tools can report a missing file as a result.
         const referenceHeading = (await readFile(join('skills', method, reference), 'utf8')).split('\n')[0];
-        expect(JSON.stringify(requests.at(-2)!.messages.at(-1))).toContain(referenceHeading);
+        const lastChild = requests.at(-1)!;
+        expect(JSON.stringify(lastChild.messages.at(-1))).toContain(referenceHeading);
         if (id === 'video-analysis') {
           expect(messageText(requests[0]), 'HuoX receives the supplied frame').toContain(frame);
           expect(messageText(requests[1]), 'video specialist receives the supplied frame').toContain(frame);
         }
         expect(messageText(requests[3])).toContain('学生');
-        expect(messageText(requests.at(-1)!)).toContain(answer);
+        expect(messageText(lastChild)).not.toContain(answer);
         expect(messageText(requests[0])).not.toContain(sample);
         expect(requests.map(messageText).join('')).not.toContain(privatePositioning);
         if (id === 'language-style') {

@@ -6,7 +6,7 @@ describe('HuoX model history', () => {
     const call = { toolName: 'agent-marketing', toolCallId: 'one' };
     const prompt: Parameters<typeof huoxHistory>[0] = [
       { role: 'user', content: [{ type: 'text', text: '改稿' }] },
-      { role: 'assistant', content: [{ type: 'tool-call', ...call, input: { prompt: '任务', instructions: '直接交付' } }] },
+      { role: 'assistant', content: [{ type: 'tool-call', ...call, input: { prompt: '任务', remainingTasks: [] } }] },
       { role: 'tool', content: [{ type: 'tool-result', ...call, output: { type: 'text', value: '原稿' } }] },
       { role: 'assistant', content: [{ type: 'text', text: '原稿' }] },
     ];

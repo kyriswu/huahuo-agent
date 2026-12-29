@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "20261229-shared-egress",
-  "baseRevision": "02a81e5b1283b4620b836a04bc1637fbaab88703",
+  "baseRevision": "7519b0d607ec2704e8f44f3209fbaf6e19df529b",
   "services": [
     "agent"
   ],
@@ -11,7 +11,7 @@
     "dataChange": "none"
   },
   "configuration": {
-    "mode": "candidate",
+    "mode": "reuse",
     "reviewedFiles": [
       "package.json",
       "pnpm-lock.yaml",
@@ -20,23 +20,7 @@
       "scripts/release/egress.mjs",
       "scripts/release/kubernetes-preflight.mjs"
     ],
-    "changes": [
-      {
-        "key": "HTTPS_PROXY",
-        "operation": "add",
-        "required": true
-      },
-      {
-        "key": "NO_PROXY",
-        "operation": "add",
-        "required": true
-      },
-      {
-        "key": "NODE_USE_ENV_PROXY",
-        "operation": "add",
-        "required": true
-      }
-    ]
+    "changes": []
   },
   "compatibility": {
     "database": true,
