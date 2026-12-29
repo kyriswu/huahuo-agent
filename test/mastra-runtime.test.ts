@@ -384,6 +384,7 @@ describe('Mastra runtime compatibility', () => {
             .map(line => JSON.parse(line.slice(6))).filter(part => part.type === 'text-delta')
             .map(part => part.payload.text).join('') : value;
           expect(text).toContain('继续记录。');
+          expect(text).toContain('录音卡 5 条（有新增的创建日 1 天）');
           expect(value).not.toContain('[[result:');
         }
         expect(value).not.toContain('PRIVATE_SCRIPT');

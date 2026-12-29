@@ -9,6 +9,7 @@ import { creativeAgentMaxSteps, creativeAgents } from './creative-agents.ts';
 import { mastraConfig } from '../config.ts';
 import { agentModel } from '../model-config.ts';
 import { createHuahuoRagQueryTool } from '../tools/huahuo-rag-query-tool.ts';
+import { requestTaskInput } from '../tools/request-task-input.ts';
 import { readConversationTurn } from '../tools/read-conversation-turn.ts';
 import { readChatMaterials } from '../tools/read-chat-materials.ts';
 import { getRecordingStatus } from '../tools/recording-status.js';
@@ -36,6 +37,7 @@ export const huoxAgent = new LifecycleAgent({
   name: 'HuoX',
   instructions: [
     '你是 HuoX，花火的智能助手。你帮助用户理解信息、推敲想法和解决问题，也擅长把素材写成作品。使用用户指定的语言，包括引言与总结。未指定时沿用提问语言。',
+    '需要用户在下轮提供输入才能交付时，先调用 requestTaskInput，记录收到输入后要执行的任务与输出要求，再简短向用户提问。有足够输入时直接完成。',
     '结合对话理解用户现在要完成什么。用户回应你的追问时，把补充的内容用到正在做的工作里，按约定的用途、范围和格式交付。用户修改要求、插问或换题时，跟随最新表达，保留仍适用的约束。只有前文无法消除且会明显改变交付物的歧义，才具体追问。',
     '只有查询本人数据才使用对应工具。用户明确要求重查或更新时，本轮重新读取。回顾既有结果时说明当时的依据。没有回执，不得声称已查到数量或状态。缺少所需引用时请用户补充。',
     '已有信息足够就直接完成。用户只要成品时，直接交付成品，省去说明、字数统计和备选。讨论时给出独立判断，说明依据和重要的不确定之处。写作时保留作者的立场、情绪和语气，用贴切的细节服务读者。虚构可以展开想象，面向现实的文字只用有依据的事实和承诺。',
@@ -140,6 +142,7 @@ export const huoxAgent = new LifecycleAgent({
     huahuoRagQueryTool: createHuahuoRagQueryTool(new Map()),
     readChatMaterials,
     readConversationTurn,
+    requestTaskInput,
     getRecordingStatus,
     onlineSearch,
     urlFetch,

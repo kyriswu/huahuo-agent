@@ -54,6 +54,12 @@ describe('HuoX model history', () => {
     const ordinary = [user('原样排版'), assistant, user('待处理文字')];
     const projected = huoxHistory(ordinary);
     expect(JSON.stringify(projected)).toContain('[对话提醒]');
+    const request: Prompt[number] = { role: 'tool', content: [{ type: 'tool-result', toolName: 'requestTaskInput',
+      toolCallId: 'ask', output: { type: 'json', value: { task: '改写成一封英文邮件' } } }] };
+    const waiting = huoxHistory([ordinary[0]!, request, assistant, ordinary[2]!]);
+    expect(JSON.stringify(waiting.at(-1))).toContain('改写成一封英文邮件');
+    const completed = huoxHistory([ordinary[0]!, request, assistant, ordinary[2]!, assistant, user('另一个问题')]);
+    expect(JSON.stringify(completed.at(-1))).not.toContain('改写成一封英文邮件');
     expect(JSON.stringify(ordinary)).not.toContain('[对话提醒]');
     expect(huoxHistory([...ordinary, assistant])).toEqual([...ordinary, assistant]);
     const privateCall: Prompt[number] = { role: 'assistant', content: [{

@@ -63,14 +63,19 @@ function accumulate(target: ReturnType<typeof counts>, item: z.infer<typeof row>
 
 export function summarizeActivity({ rows, ...window }: Snapshot) {
   const summary = { ...window, ...counts() };
+  const activeDays = counts();
   const days = new Map<string, DailyCount>();
   for (let date = window.fromDate; date < window.toDateExclusive; date = addDays(date, 1))
     days.set(date, { date, ...counts() });
   for (const item of rows) {
+    const day = days.get(item.date)!;
+    if (day.total === 0) activeDays.total++;
+    if (day.byKind[item.assetKind] === 0) activeDays.byKind[item.assetKind]++;
+    if (day.bySource[item.sourceKind] === 0) activeDays.bySource[item.sourceKind]++;
     accumulate(summary, item);
-    accumulate(days.get(item.date)!, item);
+    accumulate(day, item);
   }
-  return { summary, daily: [...days.values()] };
+  return { summary, activeDays, daily: [...days.values()] };
 }
 
 export type DailyCount = { date: string } & ReturnType<typeof counts>;

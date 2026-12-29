@@ -51,8 +51,9 @@ function planTools(args: ProcessInputStepArgs) {
 
   // The current task can become private even if the material was ordinary
   // or absent. Re-evaluate after an automatic delegation, before its result is used.
+  const awaitingReply = steps.some(step => step.toolResults.some(result => result.toolName === 'requestTaskInput'));
   const inquiryCalled = steps.some(step => step.toolCalls.some(call => call.toolName === 'agent-personal-inquiry'));
-  if (inquiryCalled) return { activeTools: [], toolChoice: 'none' as const };
+  if (inquiryCalled || awaitingReply) return { activeTools: [], toolChoice: 'none' as const };
   const privateInquiry = target === 'agent-personal-inquiry';
   const recording = turn?.recording;
   if (recording && stepNumber === 0) recording.runId = runId;
@@ -63,6 +64,7 @@ function planTools(args: ProcessInputStepArgs) {
   const activity = !target && !ambiguous && !continuing && !previous.includes('agent-personal-inquiry')
     ? activityToolsForStep(requestContext, runId, user, history) : [];
   const names = available.filter(name => {
+    if (name === 'requestTaskInput') return !target && !ambiguous && !turn?.privateInquiry && !recording;
     if (name === 'readConversationTurn') return !target && args.state.offerHistory === true && !turn?.privateInquiry;
     if (name === recordingToolName) return !!recording && !target;
     if (isActivityTool(name)) return activity.some(allowed => allowed === name);
