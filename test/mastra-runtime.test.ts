@@ -301,7 +301,7 @@ describe('Mastra runtime compatibility', () => {
     const code = jointQuestion
       ? '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.free_create>0 && d.bySource.ai_chat>0).map(d=>d.date)}'
       : '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.recorder_card>=3 && d.bySource.free_create===0).map(d=>d.date)}';
-    const args = { days: 7, ...(analysis ? {code} : {}), ...(!analysis && { responseMode: encouragement ? 'report_and_followup' : 'report' }) };
+    const args = { days: 7, ...(analysis ? {code} : {}), ...(encouragement && { postscript: '继续记录。' }) };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url.endsWith('/internal/v1/content-assets/activity')) {

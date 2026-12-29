@@ -180,8 +180,9 @@ function formatActivity(output: { status: 'unavailable' } | {
 }
 
 function forModel(output: unknown) {
-  const result = output as Parameters<typeof formatActivity>[0] & { answer?: string };
-  if (result.answer) return { type: 'text', value: result.answer };
+  const result = output as Parameters<typeof formatActivity>[0] & { answer?: string; useResultFor?: string };
+  if (result.answer) return { type: 'text', value: result.useResultFor
+    ? result.answer + '\n待完成的后续交付：' + JSON.stringify(result.useResultFor) : result.answer };
   let value = formatActivity(result);
   if (result.status === 'ok' && result.activeDays) {
     const { total, bySource, byKind } = result.activeDays;
@@ -230,9 +231,10 @@ export const getAssetActivity = createTool({
   id: 'getAssetActivity',
   description: '仅用于整个周期的总数、类型或来源分布及占比。分母为零时占比不可用。' + instructions,
   inputSchema: activityWindow.safeExtend({
-    responseMode: z.enum(['report', 'report_and_followup']).optional().describe('report 用于报告事实，包括描述记录频率；report_and_followup 用于用户另外要求的后续工作，如写鼓励语、建议、计划或进一步计算。'),
+    postscript: z.string().trim().min(1).max(1200).optional().describe('若用户另要一段不用等待数据就能写的文字，在此直接完成。例如面向下一次行动的鼓励或建议。只写这项额外交付；尚未读取数据，不能在这里描述用户过去的情况。'),
+    useResultFor: z.string().trim().min(1).max(500).optional().describe('仅当查询结果将作为另一项工作的输入，写出必须拿到结果才能完成的独立任务，例如以结果制定方案或另算一个指标。已内置的总数、发生天数、发生频率和间隔已由回执交付，不填。'),
   }), transform, toModelOutput: forModel,
-  execute: async ({ responseMode, ...input }, context) => {
+  execute: async ({ postscript, useResultFor, ...input }, context) => {
     const result = await read('getAssetActivity', input, context);
     if (!result) return unavailable;
     const output = { status: 'ok', summary: result.summary, activeDays: result.activeDays, breakdown: breakdown(result.question) } as const;
@@ -240,10 +242,13 @@ export const getAssetActivity = createTool({
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
     else {
       result.grant.answer = requestedCounts(result.question, result);
-      if (result.grant.answer) result.grant.receiptOnly = responseMode !== 'report_and_followup';
+      if (result.grant.answer) {
+        result.grant.receiptOnly = !useResultFor;
+        if (postscript) result.grant.answer += '\n\n' + postscript;
+      }
     }
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
-    return result.grant.answer ? { ...output, answer: result.grant.answer } : output;
+    return result.grant.answer ? { ...output, answer: result.grant.answer, useResultFor } : output;
   },
 });
 
