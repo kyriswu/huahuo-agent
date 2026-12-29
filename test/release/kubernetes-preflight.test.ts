@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error Container preflight is dependency-free JavaScript.
 import { kubernetesPreflight } from '../../scripts/release/kubernetes-preflight.mjs';
 
@@ -34,5 +34,24 @@ describe('Kubernetes startup preflight', () => {
       'http://huahuo-api:3000/health/ready',
       'http://huahuo-api:3000/internal/v1/gateway/auth',
     ]);
+  });
+});
+
+describe('cluster proxy preflight', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['HTTPS_PROXY', ''], ['NODE_USE_ENV_PROXY', '0'], ['NO_PROXY', '*'],
+    ['NO_PROXY', 'localhost,127.0.0.1'], ['NO_PROXY', 'localhost,127.0.0.1,huahuo-api,.openai.com'],
+  ])('stops before network access for invalid %s', async (key, value) => {
+    const cluster = {
+      ...env, KUBERNETES_SERVICE_HOST: '10.0.0.1', HTTPS_PROXY: 'http://proxy.example:3128',
+      NODE_USE_ENV_PROXY: '1', NO_PROXY: 'localhost,127.0.0.1,huahuo-api,.svc,.cluster.local',
+      [key]: value,
+    };
+    for (const [name, setting] of Object.entries(cluster)) vi.stubEnv(name, setting);
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(kubernetesPreflight(cluster, fetchImpl)).rejects.toThrow('AGENT_EGRESS_');
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

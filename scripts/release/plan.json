@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "20261229-huox-context-and-delivery",
-  "baseRevision": "43e400a1d9ef654ae887d5cb8123b08448812bcb",
+  "id": "20261229-shared-egress",
+  "baseRevision": "02a81e5b1283b4620b836a04bc1637fbaab88703",
   "services": [
     "agent"
   ],
@@ -11,18 +11,32 @@
     "dataChange": "none"
   },
   "configuration": {
-    "mode": "reuse",
+    "mode": "candidate",
     "reviewedFiles": [
       "package.json",
       "pnpm-lock.yaml",
       ".env.example",
       "Dockerfile",
-      "src/mastra/config.ts",
-      "src/mastra/index.ts",
-      "k8s/base/deployment.yaml",
-      "k8s/overlays/test/deployment.yaml"
+      "scripts/release/egress.mjs",
+      "scripts/release/kubernetes-preflight.mjs"
     ],
-    "changes": []
+    "changes": [
+      {
+        "key": "HTTPS_PROXY",
+        "operation": "add",
+        "required": true
+      },
+      {
+        "key": "NO_PROXY",
+        "operation": "add",
+        "required": true
+      },
+      {
+        "key": "NODE_USE_ENV_PROXY",
+        "operation": "add",
+        "required": true
+      }
+    ]
   },
   "compatibility": {
     "database": true,

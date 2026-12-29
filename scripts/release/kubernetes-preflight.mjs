@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import { checkEgress, verifyProxy } from './egress.mjs';
 import { serverPreflight } from './server-preflight.mjs';
 
 export async function kubernetesPreflight(env = process.env, fetchImpl = fetch) {
@@ -14,6 +15,9 @@ export async function kubernetesPreflight(env = process.env, fetchImpl = fetch) 
   ];
   for (const key of required) {
     if (!env[key]?.trim()) throw Error(`AGENT_K8S_ENV_MISSING: ${key}`);
+  }
+  if (env.KUBERNETES_SERVICE_HOST) {
+    await verifyProxy(checkEgress(env));
   }
   return serverPreflight(env.HUAHUO_SERVER_BASE_URL, fetchImpl);
 }
