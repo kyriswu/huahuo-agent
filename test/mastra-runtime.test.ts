@@ -269,8 +269,9 @@ describe('Mastra runtime compatibility', () => {
     ['getAssetActivity', 'cliproxy'], ['analyzeAssetActivity', 'cliproxy'],
     ['getAssetActivity', 'deepseek'], ['analyzeAssetActivity', 'deepseek'],
     ['getAssetActivity', 'deepseek', undefined, true],
+    ['getAssetActivity', 'deepseek', undefined, false, true],
     ['analyzeAssetActivity', 'deepseek', '帮我找出过去7天里自由创作和聊天沉淀同时有记录的日期。'],
-  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string, encouragement = false) => {
+  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string, encouragement = false, spread = false) => {
     vi.resetModules();
     const owner = randomUUID();
     const env = {
@@ -312,7 +313,8 @@ describe('Mastra runtime compatibility', () => {
           rows: jointQuestion ? [
             { date: '2026-12-17', assetKind: 'creative', sourceKind: 'free_create', count: 1 },
             { date: '2026-12-17', assetKind: 'creative', sourceKind: 'ai_chat', count: 2 },
-          ] : [{ date: '2026-12-17', assetKind: 'audio', sourceKind: 'recorder_card', count: 5 }],
+          ] : spread ? [14, 15, 18, 19, 20].map(day => ({ date: '2026-12-' + day, assetKind: 'audio', sourceKind: 'recorder_card', count: 1 }))
+            : [{ date: '2026-12-17', assetKind: 'audio', sourceKind: 'recorder_card', count: 5 }],
         } });
       }
       if (!request.url.startsWith(env.CLIPROXY_BASE_URL) && request.url !== 'https://api.deepseek.com/chat/completions')
@@ -385,7 +387,8 @@ describe('Mastra runtime compatibility', () => {
             .map(line => JSON.parse(line.slice(6))).filter(part => part.type === 'text-delta')
             .map(part => part.payload.text).join('') : value;
           expect(text.includes('继续记录。')).toBe(encouragement);
-          expect(text).toContain('录音卡 5 条（有新增的创建日 1 天）');
+          expect(text).toContain(`录音卡 5 条（有新增的创建日 ${spread ? 5 : 1} 天）`);
+          if (spread) expect(text).toContain('日期差最短 1 天、最长 3 天');
           expect(value).not.toContain('[[result:');
         }
         expect(value).not.toContain('PRIVATE_SCRIPT');
