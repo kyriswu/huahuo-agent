@@ -34,7 +34,7 @@
 
 run 和 span 去重仅在本进程内，以 15 分钟/4096 项缓存有界保留；Prometheus 是聚合观测，不是跨重启的审计账本。暂停/中断不当成成功或取消；恢复最终终态按 runId 去重。重连只附着 durable reader 时不重复模型或工具计算。HTTP reader 断开与 run cancellation 分开：断开可以结束 HTTP abort 指标，不能据此推断原生运行停止；run 的 abort 只认原生终态。
 
-HuoX/weather 共用原生 Processor，只检查 part 类型、非空 text-delta 和时间并返回同一个 part，不独立消费 fullStream，不记录或缓存文本、不逐 token 打日志。非流式生成、无文本、已取消或恢复段不造首文本样本；恢复不冒充重新开始的初始 TTFT。
+HuoX 使用原生 Processor，只检查 part 类型、非空 text-delta 和时间并返回同一个 part，不独立消费 fullStream，不记录或缓存文本、不逐 token 打日志。非流式生成、无文本、已取消或恢复段不造首文本样本；恢复不冒充重新开始的初始 TTFT。
 
 ## 追踪与隐私
 

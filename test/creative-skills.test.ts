@@ -312,6 +312,8 @@ describe('1201 specialist routing', () => {
     vi.resetModules();
     const { mastra } = await import('../src/mastra/index.ts');
     try {
+      expect(mastra.listAgents()).not.toHaveProperty('weatherAgent');
+      expect(mastra.listTools()).not.toHaveProperty('weatherTool');
       const router = mastra.getAgentById('huox');
       const children = await router.listAgents();
       expect(Object.keys(children).sort()).toEqual(Object.keys(routes).sort());

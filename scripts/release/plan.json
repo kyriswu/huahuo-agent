@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "id": "20261229-huox-confirmed-input",
+  "id": "20261229-remove-weather-agent",
   "baseRevision": "c9e0d553b3d96dea98d2b8e1955e79a203df211e",
   "services": [
     "agent"

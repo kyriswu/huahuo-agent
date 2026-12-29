@@ -2,7 +2,6 @@ import { Mastra } from '@mastra/core';
 import { MastraEditor } from '@mastra/editor';
 import { PostgresStore } from '@mastra/pg';
 
-import { weatherAgent } from './agents/weather-agent.ts';
 import { huoxAgent } from './agents/huox.ts';
 import { deepPositioningAgent } from './agents/deep-positioning.ts';
 import { creativeAgents } from './agents/creative-agents.ts';
@@ -17,7 +16,6 @@ import { chatAttachmentMiddleware } from './routes/chat-attachments.ts';
 import { createChatAgentTurnMiddleware } from './routes/chat-agent-turns.ts';
 import { createImageInterpretationRoute } from './routes/image-interpretations.ts';
 import { huahuoRagQueryTool } from './tools/huahuo-rag-query-tool.ts';
-import { weatherTool } from './tools/weather-tool.ts';
 import { deepseekWebTools } from './tools/mcp/index.ts';
 import { huahuoAuth, huahuoAuthMiddleware } from '../auth/mastra-auth.ts';
 import { createStudioGateway } from '../studio/gateway.ts';
@@ -77,8 +75,8 @@ export const mastra = new Mastra({
       studioGateway.middleware, huahuoAuthMiddleware, createPodMiddleware(), huoxPresentationMiddleware,
       createChatAgentTurnMiddleware(huoxAgent),huoxConversationMiddleware,chatAttachmentMiddleware,createChatAssetReferenceMiddleware(huoxAgent)],
   },
-  agents: { huoxAgent, weatherAgent, deepPositioningAgent, ...creativeAgents },
-  tools: { huahuoRagQueryTool, weatherTool, ...deepseekWebTools },
+  agents: { huoxAgent, deepPositioningAgent, ...creativeAgents },
+  tools: { huahuoRagQueryTool, ...deepseekWebTools },
   gateways: { chatgptOpenAI: chatgptOpenAIGateway },
 });
 
