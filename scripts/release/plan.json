@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "id": "20261203-agent-test-ack-initial",
+  "id": "agent-first-readiness",
   "baseRevision": null,
   "services": [
     "agent"
@@ -16,6 +16,7 @@
       ".env.example",
       "Dockerfile",
       "k8s/base/deployment.yaml",
+      "k8s/overlays/production/deployment.yaml",
       "k8s/overlays/test/deployment.yaml",
       "scripts/release/kubernetes-preflight.mjs",
       "src/mastra/index.ts",
