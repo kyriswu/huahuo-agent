@@ -52,12 +52,17 @@ function allowed(context: RequestContext | undefined, user: MastraDBMessage | un
 // A grant is created only by HuoX's input processor. Never trust a client-supplied
 // requestContext value as a budget or as permission to read account-wide data.
 const grants = new WeakMap<RequestContext, {
-  runId: string; userId: string; messageId: string; used?: ActivityName; answer?: string; fallback?: string;
+  runId: string; userId: string; messageId: string; used?: ActivityName; answer?: string; fallback?: string; receiptOnly?: boolean;
 }>();
 
 export function activityAnswer(context: RequestContext | undefined, runId: string, empty = false) {
   const grant = context && grants.get(context);
   if (grant?.runId === runId) return grant.answer ?? (empty ? grant.fallback : undefined);
+}
+
+export function activityReceiptOnly(context: RequestContext | undefined, runId: string) {
+  const grant = context && grants.get(context);
+  return grant?.runId === runId && grant.receiptOnly === true;
 }
 
 function isSourceFilter(text: string) {
@@ -211,14 +216,19 @@ function dateAnswer(question: string, summary: Summary, selected: ReturnType<typ
 export const getAssetActivity = createTool({
   id: 'getAssetActivity',
   description: '仅用于整个周期的总数、类型或来源分布及占比。分母为零时占比不可用。' + instructions,
-  inputSchema: activityWindow, transform, toModelOutput: forModel,
-  execute: async (input, context) => {
+  inputSchema: activityWindow.safeExtend({
+    additionalTask: z.string().trim().min(1).max(400).optional().describe('数量、覆盖天数、发生频率由统计回执回答。仅当用户还要求回执以外的独立交付（例如建议、换算或计划）时，填写该额外要求，否则省略。'),
+  }), transform, toModelOutput: forModel,
+  execute: async ({ additionalTask, ...input }, context) => {
     const result = await read('getAssetActivity', input, context);
     if (!result) return unavailable;
     const output = { status: 'ok', summary: result.summary, activeDays: result.activeDays, breakdown: breakdown(result.question) } as const;
     if (!mastraConfig.activityCodeEnabled && dateLookup.test(result.question))
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
-    else result.grant.answer = requestedCounts(result.question, result.summary, result.activeDays);
+    else {
+      result.grant.answer = requestedCounts(result.question, result.summary, result.activeDays);
+      if (result.grant.answer) result.grant.receiptOnly = !additionalTask;
+    }
     if (!result.grant.answer) result.grant.fallback = formatActivity(output);
     return result.grant.answer ? { ...output, answer: result.grant.answer } : output;
   },

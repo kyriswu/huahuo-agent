@@ -268,8 +268,9 @@ describe('Mastra runtime compatibility', () => {
   it.each([
     ['getAssetActivity', 'cliproxy'], ['analyzeAssetActivity', 'cliproxy'],
     ['getAssetActivity', 'deepseek'], ['analyzeAssetActivity', 'deepseek'],
+    ['getAssetActivity', 'deepseek', undefined, true],
     ['analyzeAssetActivity', 'deepseek', '帮我找出过去7天里自由创作和聊天沉淀同时有记录的日期。'],
-  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string) => {
+  ])('runs %s through the scoped HuoX stream on %s and redacts the script', async (name, provider, jointQuestion?: string, encouragement = false) => {
     vi.resetModules();
     const owner = randomUUID();
     const env = {
@@ -299,7 +300,7 @@ describe('Mastra runtime compatibility', () => {
     const code = jointQuestion
       ? '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.free_create>0 && d.bySource.ai_chat>0).map(d=>d.date)}'
       : '/* PRIVATE_SCRIPT */ const days = await external_readDailyCounts({}); return {dates:days.filter(d=>d.bySource.recorder_card>=3 && d.bySource.free_create===0).map(d=>d.date)}';
-    const args = { days: 7, ...(analysis ? {code} : {}) };
+    const args = { days: 7, ...(analysis ? {code} : {}), ...(encouragement && { additionalTask: '鼓励我继续记录' }) };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url.endsWith('/internal/v1/content-assets/activity')) {
@@ -349,7 +350,7 @@ describe('Mastra runtime compatibility', () => {
       }
       const response = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
         body: JSON.stringify({ runId, memory: { thread }, messages: [{ id: runId, role: 'user',
-          content: jointQuestion ?? (analysis ? '过去7天哪些天录音卡新增至少3条但没有自由创作？' : '我过去7天新增多少条录音卡资产？') }] }) });
+          content: jointQuestion ?? (analysis ? '过去7天哪些天录音卡新增至少3条但没有自由创作？' : '我过去7天新增多少条录音卡资产？' + (encouragement ? '另外鼓励我继续记录。' : '')) }] }) });
       const live = await response.text();
       expect(response.status).toBe(200);
       if (jointQuestion) {
@@ -383,7 +384,7 @@ describe('Mastra runtime compatibility', () => {
           const text = value.startsWith('data:') ? value.split('\n').filter(line => line.startsWith('data: {'))
             .map(line => JSON.parse(line.slice(6))).filter(part => part.type === 'text-delta')
             .map(part => part.payload.text).join('') : value;
-          expect(text).toContain('继续记录。');
+          expect(text.includes('继续记录。')).toBe(encouragement);
           expect(text).toContain('录音卡 5 条（有新增的创建日 1 天）');
           expect(value).not.toContain('[[result:');
         }
