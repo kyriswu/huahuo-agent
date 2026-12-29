@@ -78,7 +78,9 @@ export function createHuoxDelivery() {
       const answer = recording?.runId === runId ? recording.answer : activityAnswer(requestContext, runId);
       if (!answer) return;
       return { systemMessages: [...systemMessages, { role: 'system', content:
-        '回复开头原样输出本轮回执标记 ' + receiptMarker + '，系统将展开已核实的答复。'
+        (activityReceiptOnly(requestContext, runId) === false
+          ? '系统会直接展示本轮已核实的答复，只输出独立的后续交付。若所有要求都已在回执中满足，只输出 ' + receiptMarker + '。'
+          : '回复开头原样输出本轮回执标记 ' + receiptMarker + '，系统将展开已核实的答复。')
         + '以下事实将由系统完整展示，单独查询时输出标记即完成。用户另有要求时，在空行后只交付新增内容。回执已回答数量和频率（有新增的天数占窗口天数），包括用户要求用一句话描述频率的情况。输出标记就已经交付这部分。对于用户另外要求的写作，只写独立成文的那部分。鼓励或建议直接面向下一步，省去复述或改写统计事实。已核验原文：\n' + answer }] };
     },
     processLLMRequest({ prompt }) {
@@ -145,8 +147,10 @@ export function createHuoxDelivery() {
         if (!finalText) {
           receiptPrefix = (receiptPrefix + part.payload.text).trimStart();
           if (receiptPrefix.length < receiptMarker.length && receiptMarker.startsWith(receiptPrefix)) return null;
-          receiptMatched = receiptPrefix.startsWith(receiptMarker) && !activityReceiptOnly(requestContext, part.runId);
-          const extra = receiptMatched ? receiptPrefix.slice(receiptMarker.length) : '';
+          const hasMarker = receiptPrefix.startsWith(receiptMarker);
+          const receiptOnly = activityReceiptOnly(requestContext, part.runId);
+          receiptMatched = receiptOnly !== true && (hasMarker || receiptOnly === false);
+          const extra = !receiptMatched ? '' : hasMarker ? receiptPrefix.slice(receiptMarker.length) : '\n\n' + receiptPrefix;
           finalText = true;
           part = { ...part, payload: { ...part.payload, text: answer + extra } };
         } else if (!receiptMatched) return null;

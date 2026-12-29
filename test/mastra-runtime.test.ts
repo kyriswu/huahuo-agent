@@ -328,7 +328,7 @@ describe('Mastra runtime compatibility', () => {
       ] }, 'tool_calls');
       if (body.messages.at(-1)?.role === 'tool') {
         const marker = JSON.stringify(body.messages.filter(m => m.role === 'system')).match(/\[\[result:[a-f0-9]+\]\]/u)?.[0];
-        return chatResponse(body, { role: 'assistant', content: analysis ? '统计完成' : marker + '\n继续记录。' }, 'stop', !analysis);
+        return chatResponse(body, { role: 'assistant', content: analysis ? '统计完成' : encouragement ? '继续记录。' : marker + '\n继续记录。' }, 'stop', !analysis);
       }
       return chatResponse(body, { role: 'assistant', tool_calls: [
         {id:'activity-1', type:'function', function:{name, arguments:JSON.stringify(args)}},

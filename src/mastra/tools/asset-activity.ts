@@ -62,7 +62,7 @@ export function activityAnswer(context: RequestContext | undefined, runId: strin
 
 export function activityReceiptOnly(context: RequestContext | undefined, runId: string) {
   const grant = context && grants.get(context);
-  return grant?.runId === runId && grant.receiptOnly === true;
+  return grant?.runId === runId ? grant.receiptOnly : undefined;
 }
 
 function isSourceFilter(text: string) {
