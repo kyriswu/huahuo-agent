@@ -55,7 +55,9 @@ export function createHuoxTiming() {
     async processOutputResult({ messages, messageList, result, writer: streamWriter }) {
       writer = streamWriter ?? writer;
       if (!turn) return messageList;
-      if (!turn.finishedAt) turn = { ...turn, ...finish(turn, Date.now(), status(result.finishReason)) };
+      const last = messages.filter(message => message.role === 'assistant' && messageList.isNewMessage(message)).at(-1);
+      const empty = result.finishReason === 'stop' && (!last || last.content.metadata?.huahuoFinishReason === 'incomplete');
+      if (!turn.finishedAt) turn = { ...turn, ...finish(turn, Date.now(), empty ? 'incomplete' : status(result.finishReason)) };
       for (const [id, call] of calls) {
         if (call.status !== 'running') continue;
         // Missing completion evidence stays incomplete, never a successful duration.
@@ -85,7 +87,8 @@ export function createHuoxTiming() {
       const call = calls.get(context.toolCallId);
       if (!call) return;
       const completed = { ...call, ...finish(call, Date.now(),
-        context.result.finishReason === 'abort' ? 'cancelled' : !context.success ? 'failed' : status(context.result.finishReason ?? '')) };
+        context.result.finishReason === 'abort' ? 'cancelled' : !context.success ? 'failed'
+          : context.result.finishReason === 'stop' && !context.result.text.trim() ? 'incomplete' : status(context.result.finishReason ?? '')) };
       calls.set(context.toolCallId, completed);
       await emit('data-huahuo-agent-call', completed);
     },

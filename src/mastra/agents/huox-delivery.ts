@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { DelegationCompleteContext, DelegationStartResult } from '@mastra/core/agent';
 import { REPROCESS_PART_KEY, type Processor } from '@mastra/core/processors';
 import type { ChunkType } from '@mastra/core/stream';
+import { chatMaterialTurn } from '../chat-attachment-turn.ts';
+import { activityAnswer } from '../tools/asset-activity.js';
 import { projectDelegationResult } from './huox-stream.ts';
 
 export type DeliveryStatus = 'completed' | 'partial' | 'incomplete' | 'interrupted' | 'failed' | 'unconfirmed';
@@ -40,6 +42,10 @@ export function createHuoxDelivery() {
   const delivered = new Set<Draft>();
   let hasOtherText = false;
   let pending: TextDelta | undefined;
+  let finalText = false;
+  let recovery: string | undefined;
+  let preamble = '';
+  let incomplete = false;
 
   function render(text: string) {
     if (text.replace(draftReference, '').trim()) hasOtherText = true;
@@ -91,7 +97,22 @@ export function createHuoxDelivery() {
 
   const processor = {
     id: 'huox-delivery',
-    async processOutputStream({ part, state }) {
+    async processOutputStream({ part, state, requestContext }) {
+      if (part.type === 'step-start' || part.type === 'tool-call') finalText = false;
+      const recording = chatMaterialTurn.getStore()?.recording;
+      // Until a tool is chosen, this could be a preamble or a direct reply.
+      if (recording?.runId === part.runId && !recording.used && !recovery && part.type === 'text-delta') {
+        preamble += part.payload.text;
+        return null;
+      }
+      if (part.type === 'tool-call') preamble = '';
+      const answer = recording?.runId === part.runId ? recording.answer : activityAnswer(requestContext, part.runId);
+      if (part.type === 'text-delta' && answer) {
+        if (finalText) return null;
+        finalText = true;
+        return { ...part, payload: { ...part.payload, text: answer } };
+      }
+      if (part.type === 'text-delta' && part.payload.text.trim()) finalText = true;
       if (part.type === 'error' || part.type === 'abort' || part.type === 'tripwire') {
         pending = undefined;
         return part;
@@ -104,6 +125,16 @@ export function createHuoxDelivery() {
         hasOtherText ||= !!remainder.payload.text.trim();
         state[REPROCESS_PART_KEY] = part;
         return remainder;
+      }
+      // An empty final step can follow a successful tool call. Emit only a
+      // verified display receipt, never a raw specialist result or a preamble.
+      if (part.type === 'step-finish' && part.payload.stepResult.reason === 'stop' && !finalText && !recovery) {
+        const text = answer ?? activityAnswer(requestContext, part.runId, true) ?? (preamble.trim() ? preamble : undefined);
+        incomplete = !text;
+        recovery = text ?? '本轮没有生成完整答复，请重试。';
+        state[REPROCESS_PART_KEY] = part;
+        return { type: 'text-delta', runId: part.runId, from: part.from,
+          payload: { id: part.payload.messageId ?? part.runId, text: recovery } };
       }
       if (part.type === 'text-delta' && drafts.size) {
         const text = (pending?.payload.text ?? '') + part.payload.text;
@@ -137,12 +168,12 @@ export function createHuoxDelivery() {
         if (message.role !== 'assistant' || !messageList.isNewMessage(message)) return message;
         return { ...message, content: { ...message.content,
           ...(message.id === latest?.id && { metadata: {
-            ...message.content.metadata, huahuoFinishReason: result.finishReason,
+            ...message.content.metadata, huahuoFinishReason: incomplete ? 'incomplete' : result.finishReason,
             ...(writer && { huahuoDraftWriter: writer }),
           } }),
           // Failed execute() calls bypass processToolResult. Preserve only
           // child activity reported by the native delegation completion hook.
-          parts: message.content.parts.map(part => {
+          parts: [...message.content.parts.map(part => {
             if (part.type !== 'tool-invocation' || part.toolInvocation.state !== 'output-error') return part;
             const outcome = outcomes.get(part.toolInvocation.toolCallId);
             if (!outcome) return part;
@@ -150,7 +181,8 @@ export function createHuoxDelivery() {
             return { ...part, toolInvocation: { ...part.toolInvocation,
               result: { ...(value && typeof value === 'object' ? value : {}), ...outcome },
             } };
-          }),
+          }), ...(recovery && latest?.id === message.id
+            ? [{ type: 'text' as const, text: recovery }] : [])],
         } };
       });
     },

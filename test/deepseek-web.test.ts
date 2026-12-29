@@ -1,5 +1,6 @@
 import { RequestContext } from '@mastra/core/request-context';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { webReceipt } from '../src/mastra/tools/mcp/deepseek-web/schemas.ts';
 import { DeepSeekWebClient } from '../src/mastra/tools/mcp/deepseek-web/client.ts';
 import { onlineSearch, urlFetch } from '../src/mastra/tools/mcp/index.ts';
 
@@ -22,6 +23,17 @@ afterEach(() => {
 });
 
 describe('DeepSeek Search and Fetch client', () => {
+  it('keeps only web source metadata in live and persisted receipts, including re-projected receipts', () => {
+    const { title, url, date } = searchResult;
+    const page = webReceipt({ title, content: 'BODY' });
+    expect(page).toEqual({ title, contentLength: 4 });
+    expect(webReceipt(page)).toEqual(page);
+    const search = webReceipt({ results: [{ ...searchResult, content: 'BODY' }] });
+    expect(search).toEqual({ results: [{ title, url, date }] });
+    expect(webReceipt(search)).toEqual(search);
+    expect(webReceipt({ content: 'MALFORMED' })).toEqual({});
+  });
+
   it('preserves search operators, applies defaults, and authenticates only to DeepSeek', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ results: [searchResult] }));
     const client = new DeepSeekWebClient({ apiKey: ' local-deepseek-key ', fetchImpl });

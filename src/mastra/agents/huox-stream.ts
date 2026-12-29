@@ -2,6 +2,7 @@ import { TransformStream } from 'node:stream/web';
 import type { ChunkType, MastraStreamTransform } from '@mastra/core/stream';
 import { materialToolName, projectAssetSources, ragToolName } from '../chat-asset-sources.ts';
 import { huoxSkillDisplayName } from './skill-display-names.ts';
+import { webReceipt } from '../tools/mcp/deepseek-web/schemas.js';
 import { isActivityTool, projectActivity } from '../tools/asset-activity.js';
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -108,6 +109,9 @@ export function projectHuoxChunk(chunk: ChunkType): ChunkType | undefined {
       if (isActivityTool(toolName)) return { ...chunk, payload: {
         toolName, toolCallId, args: {}, result: projectActivity(result), isError, preliminary,
       } };
+      if (toolName === 'onlineSearch' || toolName === 'urlFetch') {
+        return { ...chunk, payload: { toolName, toolCallId, isError, preliminary, result: webReceipt(result) } };
+      }
       if (toolName === ragToolName) {
         return { ...chunk, payload: { toolName, toolCallId, isError, preliminary, result: projectAssetSources(result) } };
       }
@@ -134,6 +138,8 @@ export const compactHuoxStream: MastraStreamTransform = () => new TransformStrea
 function projectInvocation(value: unknown) {
   const call = record(value);
   if (!call) return value;
+  if ((call.toolName === 'onlineSearch' || call.toolName === 'urlFetch') && call.result !== undefined)
+    return { ...call, result: webReceipt(call.result) };
   if (isActivityTool(call.toolName)) return {
     toolCallId: call.toolCallId, toolName: call.toolName, state: call.state, args: {}, isError: call.isError,
     ...(call.result !== undefined && { result: projectActivity(call.result) }),

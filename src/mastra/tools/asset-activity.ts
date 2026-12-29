@@ -21,7 +21,7 @@ const statistics = /多少|几[条份个天次日]|哪[几些][天日]|哪天|�
 const followUp = /其中|接着|再看|再按|只看|上面|刚才|这些|那几天|去掉|排除|周末|工作日|连续|筛选|再算|上一|同一|这段|这几天/iu;
 const excluded = /不要查|别查|不(?:要|用|需要)访问|只(?:看|在|用|统计).{0,8}(?:附件|文件|文档|这份|这篇)|其他(?:人|用户|账号)|别人|测试用例|举个例子|模拟数据|如何统计|怎样统计|怎么统计|今天|今日(?!选题)|昨天以来|上年|过去一年|近一年|半年|[三四五六七八九十]个?月/iu;
 
-export function asksAttachmentCount(text: string) {
+function asksAttachmentCount(text: string) {
   return /附件/u.test(text) && /统计|数一数|多少|数量|总数|几[个条份]/u.test(text)
     && !/排除附件|不(?:含|算|包括)附件|如何|怎么统计|怎样统计|举例|测试用例|写一|模拟/u.test(text);
 }
@@ -50,43 +50,20 @@ function allowed(context: RequestContext | undefined, user: MastraDBMessage | un
 // A grant is created only by HuoX's input processor. Never trust a client-supplied
 // requestContext value as a budget or as permission to read account-wide data.
 const grants = new WeakMap<RequestContext, {
-  runId: string; userId: string; messageId: string; used: boolean; required?: ActivityName; answer?: string;
+  runId: string; userId: string; messageId: string; used?: ActivityName; answer?: string; fallback?: string;
 }>();
 
-export function requireActivity(context: RequestContext, runId: string, tool: ActivityName) {
-  const grant = grants.get(context);
-  if (grant?.runId === runId) grant.required = tool;
+export function activityAnswer(context: RequestContext | undefined, runId: string, empty = false) {
+  const grant = context && grants.get(context);
+  if (grant?.runId === runId) return grant.answer ?? (empty ? grant.fallback : undefined);
 }
 
-export const activityOutputGuard = {
-  id: 'huox-activity-output',
-  async processOutputStream({ part, requestContext, abort, state }) {
-    const grant = requestContext && grants.get(requestContext);
-    if (!grant || grant.runId !== part.runId) return part;
-    if (part.type === 'tool-result' && isActivityTool(part.payload.toolName) &&
-      (!grant.required || grant.required === part.payload.toolName)) {
-      const result = projectActivity(part.payload.result);
-      if (result.status === 'unavailable') state.fallback = '资产统计未完成，无法提供数量或日期。';
-      if (result.status === 'partial' && result.summary) {
-        const { fromDate, toDateExclusive, timeZone, total } = result.summary;
-        state.fallback = `从 ${fromDate} 到 ${toDateExclusive} 之前（${timeZone}），共新增 ${total} 条有效资产。日期筛选失败，无法提供符合条件的日期。`;
-      }
-    }
-    if (part.type !== 'text-delta') return part;
-    if (grant.required && !grant.used) abort('未取得资产统计结果，请重新查询。');
-    const answer = grant.answer ?? state.fallback;
-    if (typeof answer !== 'string') return part;
-    if (state.delivered) return null;
-    state.delivered = true;
-    return { ...part, payload: { ...part.payload, text: answer } };
-  },
-} satisfies import('@mastra/core/processors').Processor;
-export function isSourceFilter(text: string) {
+function isSourceFilter(text: string) {
   return /录音卡|自由创作|聊天沉淀|首页上传|今日选题|外部世界/u.test(text)
     && !/文字|音频|图片|文件|链接|类型/u.test(text);
 }
 
-export function asksSourceDates(text: string) {
+function asksSourceDates(text: string) {
   return dateLookup.test(text) && isSourceFilter(text) && /新增|有记录/u.test(text);
 }
 
@@ -103,7 +80,7 @@ export function activityToolsForStep(context: RequestContext | undefined, runId:
   const grant = grants.get(context);
   if (grant?.runId === runId && grant.used) return [];
   if (!grant || grant.runId !== runId)
-    grants.set(context, { runId, userId: getTrustedIdentity(context).userId, messageId: user.id, used: false });
+    grants.set(context, { runId, userId: getTrustedIdentity(context).userId, messageId: user.id });
   return mastraConfig.activityCodeEnabled ? activityNames : [activityNames[0]];
 }
 
@@ -112,18 +89,19 @@ async function read(tool: ActivityName, input: ActivityWindow, context: ToolExec
   const { agent, requestContext, abortSignal } = context;
   if (!requestContext || agent?.agentId !== 'huox') return;
   const grant = grants.get(requestContext);
-  if (!grant || grant.used || grant.runId !== agent.runId || (grant.required && grant.required !== tool)) return;
+  if (!grant || grant.used || grant.runId !== agent.runId) return;
   const current = agent.getMessages?.().filter(message => message.role === 'user').at(-1);
   if (current?.id !== grant.messageId || !allowed(requestContext, current)) return;
   const identity = getTrustedIdentity(requestContext);
   if (grant.userId !== identity.userId || (agent.resourceId && agent.resourceId !== identity.userId)) return;
-  grant.used = true;
+  grant.used = tool;
   abortSignal?.throwIfAborted();
   try {
     const snapshot = await new ActivityClient(identity).read(input, abortSignal);
     return { ...summarizeActivity(snapshot), question: userMessageText(current), grant };
   } catch {
     abortSignal?.throwIfAborted();
+    grant.answer = '资产统计未完成，无法提供数量或日期。';
     return;
   }
 }
@@ -227,7 +205,8 @@ export const getAssetActivity = createTool({
     const output = { status: 'ok', summary: result.summary, breakdown: breakdown(result.question) } as const;
     if (!mastraConfig.activityCodeEnabled && dateLookup.test(result.question))
       result.grant.answer = '当前只提供周期总览，无法按天筛选。\n' + formatActivity(output);
-    else if (result.grant.required) result.grant.answer = requestedCounts(result.question, result.summary);
+    else result.grant.answer = requestedCounts(result.question, result.summary);
+    if (!result.grant.answer) result.grant.fallback = formatActivity(output);
     return output;
   },
 });
@@ -244,10 +223,16 @@ export const analyzeAssetActivity = createTool({
     if (!result) return unavailable;
     const dates = selectJointActivity(result.daily, result.question)
       ?? await analyzeDates(result.daily, code, context.abortSignal);
-    if (!dates) return { status: 'partial' as const, summary: result.summary };
+    if (!dates) {
+      const { fromDate, toDateExclusive, timeZone, total } = result.summary;
+      result.grant.answer = `从 ${fromDate} 到 ${toDateExclusive} 之前（${timeZone}），共新增 ${total} 条有效资产。日期筛选失败，无法提供符合条件的日期。`;
+      return { status: 'partial' as const, summary: result.summary };
+    }
     const selected = refineSelection(dates, result.question);
-    if (result.grant.required && dateLookup.test(result.question))
+    if (dateLookup.test(result.question))
       result.grant.answer = dateAnswer(result.question, result.summary, selected);
-    return { status: 'ok' as const, summary: result.summary, selected };
+    const output = { status: 'ok' as const, summary: result.summary, selected };
+    if (!result.grant.answer) result.grant.fallback = formatActivity(output);
+    return output;
   },
 });

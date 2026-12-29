@@ -91,7 +91,8 @@ describe('Mastra runtime compatibility', () => {
       'x-huahuo-session-id': randomUUID(), 'x-huahuo-auth-method': 'bearer' };
     const reads: Request[] = [], requests: ChatRequest[] = [];
     let preamble = false;
-    let skipTool = false;
+    let direct: string | undefined;
+    let emptyFinal = false;
     let stage: Record<string, unknown> = { stage: 'transcribing', failedStage: null, retryable: false };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -101,14 +102,15 @@ describe('Mastra runtime compatibility', () => {
       }
       const body = await request.json() as ChatRequest;
       requests.push(body);
+      if (direct !== undefined) return chatResponse(body, { role: 'assistant', content: direct }, 'stop', true);
       const name = 'getRecordingStatus';
-      if (!skipTool && body.tools?.some(tool => tool.function.name === name)) {
+      if (body.tools?.some(tool => tool.function.name === name)) {
         return chatResponse(body, { role: 'assistant', ...(preamble && { content: '我先看一下' }), tool_calls: [
           { id: randomUUID(), type: 'function', function: { name, arguments: '{}' } },
           { id: randomUUID(), type: 'function', function: { name, arguments: '{}' } },
         ] }, 'tool_calls');
       }
-      return chatResponse(body, { role: 'assistant', content: '已经完成了，可以重试。' }, 'stop', true);
+      return chatResponse(body, { role: 'assistant', content: emptyFinal ? '' : '已经完成了，可以重试。' }, 'stop', true);
     }));
     const api = await createHonoServer(runtime);
     const send = async (text: string, reference = false, threadId = thread) => {
@@ -122,11 +124,13 @@ describe('Mastra runtime compatibility', () => {
       return response.text();
     };
     try {
+      const textOf = (wire: string) => wire.split('\n').filter(line => line.startsWith('data: {'))
+        .map(line => JSON.parse(line.slice(6))).filter(e => e.type === 'text-delta').map(e => e.payload.text).join('');
       const first = await send('这条怎么还没出文字？', true);
       expect(first).toContain('正在转写');
       expect(first).not.toContain('可以重试');
-      expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual(['getRecordingStatus']);
-      expect(requests[0]?.tool_choice).toMatchObject({type: 'function', function: {name: 'getRecordingStatus'}});
+      expect(requests[0]?.tools?.map(tool => tool.function.name)).toContain('getRecordingStatus');
+      expect(requests[0]?.tool_choice).toBe('auto');
       expect(JSON.stringify(requests)).not.toContain(contentAssetId);
       expect(reads).toHaveLength(1);
       expect(reads[0]?.url).toBe('http://127.0.0.1:44112/internal/v1/content-assets/recording-status');
@@ -140,7 +144,10 @@ describe('Mastra runtime compatibility', () => {
       expect(await send('这条录音处理进度？', true)).toContain('目前无法重试');
       stage = { stage: 'completed', failedStage: null, retryable: true };
       expect(await send('这条录音处理进度？', true)).toContain('暂时查不到');
-      expect(await send('这条录音处理进度？', false, randomUUID())).toContain('请先引用');
+      direct = '请先引用一条录音。';
+      expect(textOf(await send('这条录音处理进度？', false, randomUUID()))).toContain('请先引用');
+      expect(requests.at(-1)?.tools?.some(tool => tool.function.name === 'getRecordingStatus')).toBe(false);
+      direct = undefined;
       expect(reads).toHaveLength(5);
       const history = await (await storage.getStore('memory'))!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
       expect(JSON.stringify(history)).not.toContain('已经完成了，可以重试');
@@ -161,15 +168,59 @@ describe('Mastra runtime compatibility', () => {
       expect(await send('不要查询这条录音的处理进度')).not.toContain('getRecordingStatus');
       expect(await send('能重试吗？')).not.toContain('getRecordingStatus');
       expect(await send('这个项目进度如何？')).not.toContain('getRecordingStatus');
-      skipTool = true;
-      const skipped = await send('这条录音处理进度？', true);
-      expect(skipped).toContain('暂时查不到');
-      expect(skipped).not.toContain('已经完成了，可以重试');
+      // The model can answer without running a query, even with a reference.
+      direct = 'How is the recording progressing?';
+      const skipped = await send('把这句译成英语：这条录音处理进度？', true);
+      expect(skipped).not.toContain('getRecordingStatus');
+      expect(requests.at(-1)?.tool_choice).toBe('auto');
+      direct = undefined;
       expect(reads).toHaveLength(7);
+
+      // The same string can be source text following a question, even after a real query.
+      const follow = randomUUID();
+      await send('这条录音处理进度？', true, follow);
+      direct = '请发原句。';
+      await send('请翻译接下来的原文。', false, follow);
+      direct = 'How is this recording progressing?';
+      expect(textOf(await send('这条录音处理进度？', false, follow))).toBe(direct);
+      expect(requests.at(-1)?.tool_choice).not.toBeTypeOf('object');
+      expect(reads).toHaveLength(8);
+      for (const [input, output] of [
+        ['附件有几份？', 'How many files are attached?'],
+        ['这条录音处理进度？', 'How is the recording progressing?'],
+        ['过去7天我有多少条资产？', 'How many assets have I had in the past seven days?'],
+      ] as const) {
+        const fresh = randomUUID();
+        direct = '请发原句。';
+        await send('请翻译接下来的原文。', false, fresh);
+        direct = output;
+        expect(textOf(await send(input, false, fresh))).toBe(output);
+        expect(requests.at(-1)?.tool_choice).not.toBeTypeOf('object');
+        const messages = await (await storage.getStore('memory'))!.listMessages({ threadId: fresh, resourceId: owner, perPage: false });
+        expect(JSON.stringify(messages.messages.at(-1))).toContain(output);
+        expect(JSON.stringify(messages.messages)).not.toContain('[对话提醒]');
+        expect(messages.messages.filter(m => m.role === 'user').at(-1)?.content.parts)
+          .toContainEqual(expect.objectContaining({ type: 'text', text: input }));
+      }
+
+      direct = undefined;
+      emptyFinal = true;
+      stage = { stage: 'transcribing', failedStage: null, retryable: false };
+      const empty = randomUUID();
+      const recovered = await send('这条录音处理进度？', true, empty);
+      expect(textOf(recovered)).toBe('这条录音正在转写，文字还没生成。');
+      const saved = await (await storage.getStore('memory'))!.listMessages({ threadId: empty, resourceId: owner, perPage: false });
+      const last = saved.messages.at(-1)!;
+      expect(last.content.parts.filter(p => p.type === 'text').map(p => p.text).join('')).toBe(textOf(recovered));
+      expect(last.content.metadata?.huahuoTurn).toMatchObject({ status: 'completed' });
+      direct = '';
+      const noReceipt = await send('普通问题', false, randomUUID());
+      expect(noReceipt).toContain('"status":"incomplete"');
+      expect(noReceipt).not.toContain('"status":"completed"');
     } finally { await storage.close(); }
   });
 
-  it('asks for the missing attachment even when the model invents a count', async () => {
+  it('keeps account statistics out of attachment questions without replacing a direct response', async () => {
     vi.resetModules();
     vi.stubEnv('APP_ENV', 'test');
     vi.stubEnv('MODEL_PROVIDER', 'cliproxy');
@@ -192,15 +243,18 @@ describe('Mastra runtime compatibility', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       requests.push(request.clone());
-      return chatResponse(await request.json() as ChatRequest, {role:'assistant', content:'当前附件中资产数量：5'}, 'stop', true);
+      const body = await request.json() as ChatRequest;
+      expect(body.tools?.map(tool => tool.function.name)).not.toContain('readChatMaterials');
+      expect(body.tool_choice).not.toBeTypeOf('object');
+      expect(body.messages.some(m => m.role === 'system' && String(m.content).includes('没有回执'))).toBe(true);
+      return chatResponse(body, { role: 'assistant', content: '请提供需要检查的文件。' }, 'stop', true);
     }));
     try {
       for (const question of ['只在当前附件中统计资产数量，不要访问个人资产库。', '附件有多少条资产？',
         '这次上传的附件有几条资产？']) {
         const response = await runtime.getAgentById('huox').generate(question,
           { requestContext, memory: { thread, resource: owner } });
-        expect(response.text).toContain('没收到附件');
-        expect(response.text).not.toContain('5');
+        expect(response.text).toBe('请提供需要检查的文件。');
       }
       expect(requests.every(request => request.url.startsWith('http://127.0.0.1:44116/'))).toBe(true);
       for (const request of requests) {
@@ -208,7 +262,7 @@ describe('Mastra runtime compatibility', () => {
         expect(body.tools?.map(tool => tool.function.name) ?? []).not.toContain('getAssetActivity');
       }
       const history = await (await storage.getStore('memory'))!.listMessages({ threadId: thread, resourceId: owner, perPage: false });
-      expect(JSON.stringify(history)).not.toContain('资产数量：5');
+      expect(history.messages.filter(m => m.role === 'assistant')).toHaveLength(3);
     } finally { await storage.close(); }
   });
   it.each([
@@ -297,13 +351,13 @@ describe('Mastra runtime compatibility', () => {
       expect(response.status).toBe(200);
       if (jointQuestion) {
         const system = requests[0]?.messages.filter(message => message.role === 'system').map(message => message.content).join(' ');
-        expect(system).toContain('d.bySource.free_create');
+        expect(system).toContain('d.bySource');
         expect(requests.flatMap(req => req.messages.filter(m => m.role === 'system').map(m => m.content)).join(' '))
           .not.toContain('上一轮实际委派');
       }
-      expect(requests[0]?.tools?.map(tool => tool.function.name)).toEqual([name]);
-      expect(requests[0]?.tool_choice).toMatchObject({type:'function',function:{name}});
-      if (provider === 'deepseek') expect(requests[0]?.thinking).toEqual({type: 'disabled'});
+      expect(requests[0]?.tools?.map(tool => tool.function.name)).toContain(name);
+      expect(requests[0]?.tool_choice).toBe('auto');
+      expect(JSON.stringify(requests[0]?.messages.at(-1))).not.toContain('先调用');
       expect(requests[1]?.tools?.map(tool => tool.function.name)).not.toContain(name);
       expect(reads).toHaveLength(1);
       expect(reads[0]!.headers.get('x-huahuo-user-id')).toBe(owner);
@@ -327,11 +381,6 @@ describe('Mastra runtime compatibility', () => {
         expect(value).not.toContain('bySource');
         expect(value).not.toContain('byKind');
       }
-      const missing = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
-        body: JSON.stringify({ runId: randomUUID(), memory: { thread: randomUUID() },
-          messages: [{ id: randomUUID(), role: 'user', content: '我过去7天新增多少条录音卡资产？' }] }) });
-      expect(await missing.text()).not.toContain('UNVERIFIED_TOTAL');
-      expect(reads).toHaveLength(1);
       fail = true;
       const failedThread = randomUUID();
       const failed = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
@@ -537,7 +586,7 @@ describe('Mastra runtime compatibility', () => {
         const part = assistant.content.parts.find((item: { type: string }) => item.type === 'tool-invocation');
         const turnTiming = assistant.content.metadata.huahuoTurn;
         expect(turnTiming).toMatchObject({ runId, inputMessageId: runId,
-          status: scenario.parent.reason === 'length' ? 'partial' : 'completed',
+          status: scenario.parent.reason === 'length' ? 'partial' : scenario.parent.message.content ? 'completed' : 'incomplete',
           durationMs: expect.any(Number), startedAt: expect.any(String), finishedAt: expect.any(String) });
         const callTiming = assistant.content.metadata.huahuoAgentCalls.find((call: {toolCallId:string}) =>
           call.toolCallId === part.toolInvocation.toolCallId);
@@ -574,7 +623,14 @@ describe('Mastra runtime compatibility', () => {
         if (scenario.status !== 'completed') {
           expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain('本轮成稿标记：');
         }
-        expect(assistant.content.metadata.huahuoFinishReason).toBe(scenario.parent.reason);
+        expect(assistant.content.metadata.huahuoFinishReason).toBe(scenario.parent.message.content ? scenario.parent.reason : 'incomplete');
+        if (!scenario.parent.message.content) {
+          for (const wire of [live, observed]) {
+            const text = frames(wire).filter(c => c.type === 'text-delta').map(c => c.payload.text).join('');
+            expect(text).toBe('本轮没有生成完整答复，请重试。');
+            expect(assistant.content.parts).toContainEqual(expect.objectContaining({ type: 'text', text }));
+          }
+        }
         if (scenario.step) {
           expect(part.toolInvocation.result.subAgentToolResults.map((step: { toolName: string }) => step.toolName))
             .toEqual(['skill', 'skill_read']);
@@ -638,7 +694,8 @@ describe('Mastra runtime compatibility', () => {
       requests.push(body);
       const system = body.messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
       const current = body.messages.map(message => message.role).lastIndexOf('user');
-      const userText = String(body.messages[current]?.content);
+      const content = body.messages[current]?.content;
+      const userText = Array.isArray(content) ? content.map(part => part.text).join('') : String(content);
       if (system.includes('你是花火的IP 人设')) {
         await new Promise(resolve => setTimeout(resolve, 15));
         return say(body, ip);
@@ -661,12 +718,12 @@ describe('Mastra runtime compatibility', () => {
         expect(marker, 'completed draft reference').toBeDefined();
         return marker!;
       };
-      if (userText === '两份原样交付并附一句综合') {
+      if (userText.includes('两份原样交付并附一句综合')) {
         if (!results.length) return chatResponse(body, plan(['agent-personal-ip', 'agent-marketing']), 'tool_calls');
         previousMarker = markerFor(ip);
         return say(body, previousMarker + '\n\n' + markerFor(marketing) + '\n\n综合：适合先拍第一个镜头。');
       }
-      if (userText === '先定人设再完成口播，只交脚本') {
+      if (userText.includes('先定人设再完成口播，只交脚本')) {
         if (!results.length) return chatResponse(body, plan(['agent-personal-ip']), 'tool_calls');
         if (results.length === 1) return chatResponse(body, { role: 'assistant', tool_calls: [{
           id: randomUUID(), type: 'function', function: { name: 'agent-marketing',
@@ -674,7 +731,7 @@ describe('Mastra runtime compatibility', () => {
         }] }, 'tool_calls');
         return say(body, markerFor(marketing));
       }
-      if (userText === '询问个人课题并尝试跨任务引用') {
+      if (userText.includes('询问个人课题并尝试跨任务引用')) {
         if (!results.length) return chatResponse(body, plan(['agent-personal-inquiry']), 'tool_calls');
         if (results.length === 1) return chatResponse(body, { role: 'assistant', tool_calls: [{
           id: randomUUID(), type: 'function', function: { name: 'agent-marketing',
@@ -682,7 +739,7 @@ describe('Mastra runtime compatibility', () => {
         }] }, 'tool_calls');
         return say(body, '该成果仅限个人课题。');
       }
-      if (userText === '比一比两份稿件') {
+      if (userText.includes('比一比两份稿件')) {
         const earlier = body.messages.slice(0, current);
         expect(earlier.some(message => message.role === 'assistant' && String(message.content).includes(marketing))).toBe(true);
         expect(earlier.some(message => message.role === 'assistant' && String(message.content).includes('综合：适合先拍第一个镜头'))).toBe(true);
@@ -693,7 +750,7 @@ describe('Mastra runtime compatibility', () => {
         expect(JSON.stringify(body.messages)).not.toContain(previousMarker);
         return say(body, '我的判断是第二份。');
       }
-      if (userText === '继续') {
+      if (userText.includes('继续')) {
         if (!results.length) {
           expect(body.tool_choice).toEqual({ type: 'function', function: { name: 'agent-marketing' } });
           expect(body.messages.slice(0, current).filter(message => message.role === 'tool')
@@ -702,11 +759,11 @@ describe('Mastra runtime compatibility', () => {
         }
         return say(body, markerFor(marketing));
       }
-      if (userText === '测试旧成稿标记') {
+      if (userText.includes('测试旧成稿标记')) {
         if (!results.length) return chatResponse(body, plan(['agent-marketing']), 'tool_calls');
         return say(body, previousMarker);
       }
-      if (userText === '交接旧成稿标记') {
+      if (userText.includes('交接旧成稿标记')) {
         if (!results.length) return chatResponse(body, { role: 'assistant', tool_calls: [{
           id: randomUUID(), type: 'function', function: { name: 'agent-marketing',
             arguments: JSON.stringify({ prompt: '依据前序成稿 ' + previousMarker }) },
@@ -887,8 +944,9 @@ describe('Mastra runtime compatibility', () => {
         return call(body, [choice], handoff);
       }
       if (choice === 'none') return chatResponse(body, { role: 'assistant', content: '请问要继续哪个任务？' }, 'stop');
+      if (currentText.includes('历史材料') && currentText.includes('附件') && !currentText.includes('上次的附件')
+          && currentText.includes('资产')) return chatResponse(body, { role: 'assistant', content: '本轮没收到附件' }, 'stop');
       if (currentText.includes('只在当前附件中统计资产数量') || currentText.includes('上次的附件有多少条资产')) {
-        if (!body.tools?.length) return chatResponse(body, { role: 'assistant', content: '附件中有5项。' }, 'stop');
         if (!currentCalls.length) return call(body, ['readChatMaterials'], handoff);
         expect(JSON.stringify(body)).toContain('FIRST_TRANSCRIPT');
         return chatResponse(body, { role: 'assistant', content: '附件中只有一项。' }, 'stop');
@@ -1038,6 +1096,25 @@ describe('Mastra runtime compatibility', () => {
 
       expect((await send(randomUUID(), '所选能力：语言风格\n这次不用附件', user, clip)).delegated).toEqual(['agent-language-style']);
       expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('FIRST_TRANSCRIPT');
+      // The privacy of this task is independent of the previous source.
+      for (const withSource of [false, true]) {
+        for (const explicit of [false, true]) {
+          const fresh = randomUUID();
+          if (withSource) await send(fresh, '总结这份资料', user, undefined, assetId);
+          const start = parentRequests.length;
+          const text = explicit ? '所选能力：个人课题探索\n探索长期课题' : '自动开始探索个人课题';
+          expect((await send(fresh, text)).delegated).toEqual(['agent-personal-inquiry']);
+          const round = parentRequests.slice(start);
+          expect(round).toHaveLength(2);
+          expect(JSON.stringify(round[1]!.messages)).toContain('专业交付_personal-inquiry');
+          for (const request of explicit ? round : round.slice(1)) {
+            const names = request.tools?.map(tool => tool.function.name) ?? [];
+            expect(names).not.toContain('onlineSearch');
+            expect(names).not.toContain('urlFetch');
+          }
+        }
+      }
+
       const inquiryThread = randomUUID();
       const privateResource = randomUUID();
       evidence.set(privateResource, { user, text: 'INQUIRY_ONLY_MATERIAL' });
@@ -1045,12 +1122,21 @@ describe('Mastra runtime compatibility', () => {
       expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('INQUIRY_ONLY_MATERIAL');
       expect((await send(inquiryThread, '继续')).delegated).toEqual(['agent-personal-inquiry']);
       expect(JSON.stringify(childRequests.at(-1)?.body)).toContain('INQUIRY_ONLY_MATERIAL');
+      expect(parentRequests.at(-1)?.tools ?? []).toEqual([]);
       // A different task cannot pick up inherited private original material by
       // echoing the old attachment label in a model-generated handoff.
       expect((await send(inquiryThread, '另起 Vlog 任务')).delegated).toEqual(['agent-vlog-design']);
       expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('INQUIRY_ONLY_MATERIAL');
       expect((await send(inquiryThread, '所选能力：获客引流\n写一份产品稿')).delegated).toEqual(['agent-marketing']);
       expect(JSON.stringify(childRequests.at(-1)?.body)).not.toContain('INQUIRY_ONLY_MATERIAL');
+
+      const publicThread = randomUUID();
+      await send(publicThread, '所选能力：个人课题探索\nPRIVATE_INPUT');
+      await send(publicThread, '换个话题，查天气');
+      const publicRequest = parentRequests.at(-1)!;
+      expect(publicRequest.tools?.map(t => t.function.name)).toContain('onlineSearch');
+      expect(JSON.stringify(publicRequest.messages)).not.toContain('PRIVATE_INPUT');
+      expect(JSON.stringify(publicRequest.messages)).not.toContain('专业交付_personal-inquiry');
 
       const failure = await send(randomUUID(), '所选能力：语言风格\n失败样例');
       expect(failure.delegated).toEqual(['agent-language-style']);
@@ -1264,10 +1350,14 @@ describe('Mastra runtime compatibility', () => {
         if (JSON.stringify(body.messages[current]).includes('换个话题')) {
           return chatResponse(body, { role: 'assistant', content: '独立回答' }, 'stop');
         }
-        const name = body.tools?.some(tool => tool.function.name === 'readChatMaterials') ? 'readChatMaterials' : 'huahuoRagQueryTool';
+        const globalSearch = JSON.stringify(body.messages[current]).includes('查整个资产库');
+        const firstSource = JSON.stringify(body.messages[current]).includes('回到第一份');
+        const name = !globalSearch && body.tools?.some(tool => tool.function.name === 'readChatMaterials')
+          ? 'readChatMaterials' : 'huahuoRagQueryTool';
         return chatResponse(body, { role: 'assistant', tool_calls: [{
           id: 'fixture-tool-' + starts.length, type: 'function', function: {
-            name, arguments: name === 'readChatMaterials' ? '{}' : JSON.stringify({ query: '退货' }),
+            name, arguments: name === 'readChatMaterials' ? JSON.stringify(firstSource ? { labels: ['第1轮资产'] } : {})
+              : JSON.stringify({ query: '退货' }),
           },
         }] }, 'tool_calls');
       }
@@ -1285,10 +1375,12 @@ describe('Mastra runtime compatibility', () => {
         }, traceId: 'asset-reference-test' });
       }
       if (request.url === serverBaseUrl + '/internal/v1/content-assets/read') {
-        reads.push(await request.json());
+        const read = await request.json() as { contentAssetId: string };
+        reads.push(read);
+        const hit = hits.find(hit => hit.documentKey === read.contentAssetId)!;
         return Response.json({ success: true, data: {
-          contentAssetId: first, title: '售后政策', partRevisionId: revision,
-          text: prefix, totalChars: [...prefix].length, truncated: false,
+          contentAssetId: hit.documentKey, title: hit.title, partRevisionId: revision,
+          text: hit.content, totalChars: [...hit.content].length, truncated: false,
         }, traceId: 'asset-reference-test' });
       }
       throw new Error('Unexpected fixture request');
@@ -1336,14 +1428,21 @@ describe('Mastra runtime compatibility', () => {
       const scopedStart = starts.at(-1)!;
       expect(scopedStart.tools?.map(tool => tool.function.name)).toContain('readChatMaterials');
       expect(scopedStart.tools?.map(tool => tool.function.name)).not.toContain('huahuoRagQueryTool');
+      expect(scopedStart.tools?.map(tool => tool.function.name)).not.toContain('onlineSearch');
+      expect(JSON.stringify(scopedStart.messages.at(-1))).toContain('用户本轮提供');
       expect(scopedStart.tool_choice).toBe('auto');
       expect(scopedStart.thinking).toBeUndefined();
       expect(starts[0]?.thinking).toBeUndefined();
       expect(JSON.stringify(modelRequests.at(-1)?.messages.at(-1))).toContain(prefix);
-      const unrelated = await send([{ id: randomUUID(), role: 'user', content: '换个话题，今天星期几？' }]);
+      const unrelated = await send([{ id: randomUUID(), role: 'user', content: '换个话题，联网查一下今天的天气。' }]);
       expect(await unrelated.text()).toContain('独立回答');
       expect(reads).toHaveLength(1);
       const nextPrompt = JSON.stringify(starts.at(-1)!.messages);
+      expect(starts.at(-1)!.tools?.map(tool => tool.function.name)).toEqual(expect.arrayContaining([
+        'onlineSearch', 'urlFetch', 'readChatMaterials',
+      ]));
+      expect(JSON.stringify(starts.at(-1)!.messages.at(-1))).toContain('历史材料（来自第2条用户消息');
+      expect(JSON.stringify(starts.at(-1)!.messages.at(-1))).not.toContain('本轮可用材料');
       expect(nextPrompt).toContain('仅在需要补充资料时调用 readChatMaterials');
       expect(nextPrompt).toContain('文章和转写用 summary');
       expect(nextPrompt).not.toContain('文档查细节');
@@ -1362,6 +1461,22 @@ describe('Mastra runtime compatibility', () => {
       expect(queries.map(input => [input.mode, input.query])).toEqual([
         ['hybrid', '退货'], ['dense', '有哪些退货要求？'], ['hybrid', '退货'], ['dense', '请查整个资产库'],
       ]);
+      const multi = randomUUID();
+      const ask = async (content: string, contentAssetId?: string) => (await send([{
+        id: randomUUID(), role: 'user', content, ...(contentAssetId && { metadata: { assetReference: { contentAssetId } } }),
+      }], multi)).text();
+      await ask('读《所有资产管理办法》', first);
+      expect(await ask('请核对刚才的原文')).toContain('已核对退货时限');
+      await ask('还有一份指南', second);
+      await ask('请查整个资产库');
+      const beforeRead = reads.length;
+      expect(await ask('读取原文')).toContain('tool-error');
+      expect(reads).toHaveLength(beforeRead);
+      expect(await ask('回到第一份，请核对时限')).toContain('已核对退货时限');
+      const manifest = JSON.stringify(starts.at(-1)!.messages);
+      expect(manifest).toContain('第1轮资产');
+      expect(manifest).toContain('第3轮资产');
+      expect(reads.slice(beforeRead)).toEqual([{ contentAssetId: first }]);
       for (const endpoint of ['stream', 'generate']) {
         searchStep = 0;
         const start = queries.length, requestStart = modelRequests.length, fetchedBefore = fetchCount;
@@ -2027,6 +2142,14 @@ describe('Mastra runtime compatibility', () => {
         { url: 'https://api.deepseek.com/v1/tools/fetch', body: { url: sourceUrl }, authorization: 'Bearer local-web-key' },
       ]);
       expect(Object.keys(mastra.listMCPServers() ?? {})).toEqual([]);
+      await huoxAgent.generate('Now change topics.', {
+        memory: { thread: 'web-thread', resource: 'web-user' }, maxSteps: 1, modelSettings: { maxRetries: 0 },
+      });
+      const nextRequest = JSON.stringify(modelRequests[3]!.messages);
+      expect(nextRequest).not.toContain('Search and Fetch can be reused');
+      expect(nextRequest).toContain(sourceUrl);
+      const webHistory = await (await huoxAgent.getMemory())!.recall({ threadId: 'web-thread', resourceId: 'web-user' });
+      expect(JSON.stringify(webHistory.messages)).not.toContain('Search and Fetch can be reused');
     } finally {
       await mastra.shutdown();
     }
@@ -2213,7 +2336,8 @@ describe('Mastra runtime compatibility', () => {
           return chatResponse(body, { role: 'assistant', content: '专业改写已交付。' }, 'stop');
         }
         if (currentText.includes('再次核实之前的附件')) {
-          if (!toolResults.length) return callTool(body, { labels: ['附件1'], mode: 'summary' });
+          expect(currentText).toContain('第4轮附件1');
+          if (!toolResults.length) return callTool(body, { labels: ['第4轮附件1'], mode: 'summary' });
           expect(String(toolResults[0]?.content)).toContain('FILE_DOCUMENT_VERSION_CHANGED');
           expect(String(toolResults[0]?.content)).not.toContain('整体概览');
           return chatResponse(body, { role: 'assistant', content: '资料版本已变更。' }, 'stop');

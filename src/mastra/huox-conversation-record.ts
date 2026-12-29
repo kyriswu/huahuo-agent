@@ -9,6 +9,7 @@ import type { TrustedHuahuoIdentity } from '../auth/trusted-identity.js';
 import { logger } from '../logging.js';
 import { ServerRequestError } from '../server/http-client.js';
 import { recordConversation, type SearchMessage } from '../server/chat-conversation-client.js';
+import { windowTurns } from './memory/huox-history.ts';
 import { generateConversationSummary } from './huox-conversation-summary.js';
 import { podLifecycle } from './pod-lifecycle.js';
 
@@ -103,19 +104,19 @@ export function conversationRecorder(memory: Memory, turn: ConversationTurn): Ou
           messageAt: saved.createdAt.toISOString() };
         // Snapshot this run before starting asynchronous work. Loading the thread
         // later could include a newer turn while reporting this turn's messageAt.
-        const transcript = JSON.stringify(messageList.get.all.db()
+        const transcript = windowTurns(messageList.get.all.db()
           .filter(message => message.threadId === turn.threadId && message.resourceId === turn.identity.userId &&
             (message.role === 'user' || message.role === 'assistant'))
           .map(message => ({ role: message.role, text: message.content.parts
             .filter(part => part.type === 'text').map(part => part.text).join('') }))
-          .filter(message => message.text.trim()));
+          .filter(message => message.text.trim()), 12_000);
         await recordConversation(turn.identity, { ...receipt, ...(searchMessages.length && { searchMessages }) });
-        if (result.finishReason === 'stop' && agent) {
+        if (answer && agent) {
           // No request abort signal: a disconnected reader must not cancel saved
           // conversation work. Pod draining still waits for generation and reporting.
           podLifecycle.waitUntil((async () => {
             try {
-              const summary = await generateConversationSummary(transcript, agent.getMastraInstance());
+              const summary = await generateConversationSummary(JSON.stringify(transcript), agent.getMastraInstance());
               await recordConversation(turn.identity, { ...receipt, summary });
             } catch (error) {
               reportFailure('chat.conversation.summary_failed', error);
