@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { MastraDBMessage, DelegationCompleteContext, DelegationStartResult } from '@mastra/core/agent';
-import { REPROCESS_PART_KEY, type Processor } from '@mastra/core/processors';
+import { REPROCESS_PART_KEY, type Processor, type ProcessInputStepArgs } from '@mastra/core/processors';
 import type { ChunkType } from '@mastra/core/stream';
 import { chatMaterialTurn } from '../chat-attachment-turn.ts';
 import { activityAnswer, activityReceiptOnly } from '../tools/asset-activity.js';
@@ -14,8 +14,20 @@ export type DeliveryStatus = 'completed' | 'partial' | 'incomplete' | 'interrupt
 const draftReference = /\[\[draft:(?:draft:)?([a-f0-9]{16})\]\]/gu;
 const draftPrefix = '[[draft:';
 const deliveredNote = '工具结果已在本轮后续助手回复中原样呈现。';
-type Draft = { id: string; text: string; agentId: string };
+type Draft = { id: string; text: string; agentId: string; toolError?: boolean };
 type TextDelta = Extract<ChunkType, { type: 'text-delta' }>;
+
+// Only the routing call can opt in. A prior tool, a sibling call or a
+// preamble means the supervisor still owns the reply.
+function directCall({ steps, structuredOutput }: ProcessInputStepArgs) {
+  const step = steps[0];
+  if (structuredOutput || steps.length !== 1 || step?.toolCalls.length !== 1 ||
+    step.toolResults.length !== 1 || step.text.trim()) return;
+  const call = step.toolCalls[0]!;
+  const args = call.input;
+  if (args && typeof args === 'object' && 'instructions' in args && args.instructions === '直接交付')
+    return call.toolCallId;
+}
 
 function deliveredText(last?: MastraDBMessage) {
   if (last?.role !== 'assistant') return;
@@ -61,6 +73,7 @@ export function createHuoxDelivery() {
   let toolCalled = false;
   let soleInquiry = false;
   let inquiryDraft: Draft | undefined;
+  let immediate: Draft | undefined;
   let incomplete = false;
   const receiptMarker = '[[result:' + randomBytes(8).toString('hex') + ']]';
   let receiptPrefix = '';
@@ -83,14 +96,20 @@ export function createHuoxDelivery() {
   let restoreTurn: number | undefined;
   const inputProcessor = {
     id: 'huox-draft-references',
-    processInputStep({ runId, stepNumber, messageList, requestContext, systemMessages }) {
+    processInputStep(args) {
+      const { runId, stepNumber, messageList, requestContext, systemMessages, state } = args;
       if (stepNumber === 0) {
         history = messageList.get.remembered.db();
         const input = messageList.get.input.db().filter(message => message.role === 'user').at(-1);
         const request = input && userMessageText(input);
+        // A long series of direct handoffs can bias the next routing call.
+        // An explicit request for the supervisor takes precedence over its opt-in.
+        state.needsSupervisor = request && /主\s*(?:Agent|智能体|助手|编)|HuoX|[你您](?:再|亲自|自己)/iu.test(request);
         const match = request && /(?:恢复|还原|找回|照抄|复制)[^\n。！？]{0,12}第([1-9]\d*|一)轮/u.exec(request);
         restoreTurn = match ? (match[1] === '一' ? 1 : Number(match[1])) : undefined;
       }
+      state.directCallId = state.needsSupervisor ? undefined : directCall(args);
+      state.messageId = args.messageId;
       if (!runId) return;
       const recording = chatMaterialTurn.getStore()?.recording;
       const answer = recording?.runId === runId ? recording.answer : activityAnswer(requestContext, runId);
@@ -101,7 +120,20 @@ export function createHuoxDelivery() {
           : '回复开头原样输出本轮回执标记 ' + receiptMarker + '，系统将展开已核实的答复。')
         + '以下事实将由系统完整展示，单独查询时输出标记即完成。用户另有要求时，在空行后只交付新增内容。回执已回答数量和频率（有新增的天数占窗口天数），包括用户要求用一句话描述频率的情况。输出标记就已经交付这部分。对于用户另外要求的写作，只写独立成文的那部分。鼓励或建议直接面向下一步，省去复述或改写统计事实。已核验原文：\n' + answer }] };
     },
-    processLLMRequest({ prompt }) {
+    processLLMRequest({ prompt, state }) {
+      const last = prompt.at(-1);
+      const result = last?.role === 'tool' && last.content.length === 1 && last.content[0];
+      const draft = result && result.toolCallId === state.directCallId && draftsByCall.get(result.toolCallId);
+      if (draft && !draft.toolError && result.output.type === 'text' && result.output.value === draft.text) {
+        // Skip inference. Let step-finish emit and persist the verified text
+        // through the same output processors as other direct replies.
+        immediate = draft;
+        return { response: { chunks: [
+          { type: 'step-start', payload: { messageId: state.messageId, request: {} } },
+          { type: 'finish', payload: { stepResult: { reason: 'stop' }, metadata: {},
+            output: { usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } } } },
+        ] } };
+      }
       if (!prompt.some(message => message.role === 'tool' &&
         message.content.some(part => part.toolName.startsWith('agent-')))) return;
       const latestUser = prompt.map(message => message.role).lastIndexOf('user');
@@ -154,9 +186,7 @@ export function createHuoxDelivery() {
         preamble = '';
       }
       const answer = recording?.runId === part.runId ? recording.answer : activityAnswer(requestContext, part.runId);
-      // An exclusively delegated private task has one author. Reuse the
-      // ordinary draft renderer for both the stream and persisted message.
-      const directDraft = soleInquiry && inquiryDraft;
+      const directDraft = immediate ?? (soleInquiry && inquiryDraft);
       if (part.type === 'text-delta' && directDraft) {
         if (finalText) return null;
         part = { ...part, payload: { ...part.payload, text: '[[draft:' + directDraft.id + ']]' } };
@@ -187,8 +217,7 @@ export function createHuoxDelivery() {
         state[REPROCESS_PART_KEY] = part;
         return remainder;
       }
-      // An empty final step can follow a successful tool call. Emit only a
-      // verified display receipt, never a raw specialist result or a preamble.
+      // An empty final step can deliver an approved draft or a verified receipt.
       if (part.type === 'step-finish' && part.payload.stepResult.reason === 'stop' && !finalText && !recovery) {
         if (directDraft) delivered.add(directDraft);
         const text = (directDraft ? directDraft.text : undefined) ?? answer ?? activityAnswer(requestContext, part.runId, true) ?? (preamble.trim() ? preamble : undefined);
@@ -255,7 +284,8 @@ export function createHuoxDelivery() {
     if (activity) outcomes.set(context.toolCallId, activity);
     inquiryDraft = undefined;
     if (status === 'completed' && !context.result.subAgentPendingToolCalls?.length) {
-      const draft = { id: randomBytes(8).toString('hex'), text: context.result.text, agentId: context.primitiveId };
+      const draft = { id: randomBytes(8).toString('hex'), text: context.result.text, agentId: context.primitiveId,
+        toolError: context.result.subAgentToolResults?.some(tool => tool.isError) };
       drafts.set(draft.id, draft);
       draftsByCall.set(context.toolCallId, draft);
       if (draft.agentId === 'personal-inquiry') inquiryDraft = draft;

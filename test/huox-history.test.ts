@@ -2,6 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { huoxHistory, windowTurns } from '../src/mastra/memory/huox-history.ts';
 
 describe('HuoX model history', () => {
+  it('omits an obsolete handoff decision only for a single verbatim delivery, keeping stored and live calls intact', () => {
+    const call = { toolName: 'agent-marketing', toolCallId: 'one' };
+    const prompt: Parameters<typeof huoxHistory>[0] = [
+      { role: 'user', content: [{ type: 'text', text: '改稿' }] },
+      { role: 'assistant', content: [{ type: 'tool-call', ...call, input: { prompt: '任务', instructions: '直接交付' } }] },
+      { role: 'tool', content: [{ type: 'tool-result', ...call, output: { type: 'text', value: '原稿' } }] },
+      { role: 'assistant', content: [{ type: 'text', text: '原稿' }] },
+    ];
+    const next = { role: 'user' as const, content: [{ type: 'text' as const, text: '再附选稿建议' }] };
+    const original = structuredClone(prompt);
+    expect(huoxHistory([...prompt, next])).toEqual([prompt[0], prompt[3], next]);
+    expect(huoxHistory(prompt)).toEqual(original);
+    expect(prompt).toEqual(original);
+    const edited = [...prompt.slice(0, 3), { role: 'assistant' as const, content: [{ type: 'text' as const, text: '改后稿' }] }, next];
+    expect(huoxHistory(edited)).toEqual(edited);
+  });
+
   it('keeps contiguous whole recent turns, and the live turn even when the live input exceeds budget', () => {
     const message = (role: string, text: string) => ({ role, text });
     const opening = [message('system', 'rules'), message('user', 'brief'), message('assistant', 'ok')];

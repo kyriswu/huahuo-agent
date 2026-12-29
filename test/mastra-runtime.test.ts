@@ -554,7 +554,8 @@ describe('Mastra runtime compatibility', () => {
         function: { name, arguments: JSON.stringify(args) } }],
     } });
     const say = (content: string, reason = 'stop') => ({ reason, message: { role: 'assistant', content } });
-    const delegate = () => call('agent-marketing', { prompt: 'INTERNAL_HANDOFF' });
+    const delegate = (direct: boolean) => call('agent-marketing', { prompt: 'INTERNAL_HANDOFF',
+      ...(direct && { instructions: '直接交付' }) });
     let actions: Array<{ reason: string; message: ChatMessage }> = [];
     const requests: ChatRequest[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -583,7 +584,7 @@ describe('Mastra runtime compatibility', () => {
       ];
       for (const [index, scenario] of cases.entries()) {
         const thread = randomUUID(), runId = randomUUID();
-        actions = [delegate(), ...(scenario.step ? [call('skill', { name: 'an-marketing' }),
+        actions = [delegate(scenario.status !== 'completed'), ...(scenario.step ? [call('skill', { name: 'an-marketing' }),
           call('skill_read', { skillName: 'an-marketing', path: 'references/student-dialogue.md' })] : []),
           scenario.child, scenario.parent];
         const streamed = await api.request('/api/agents/huox/stream', { method: 'POST', headers,
@@ -695,8 +696,10 @@ describe('Mastra runtime compatibility', () => {
     const marketing = '## 口播原稿\n\n| 镜头 | 口播 |\n| --- | --- |\n| 1 | 留住这个早晨 ☕ |\n\n“来坐坐。”';
     const privateDraft = 'PRIVATE_INQUIRY_DRAFT';
     const handoffs: string[] = [];
-    const plan = (refs: string[]) => ({ role: 'assistant', tool_calls: refs.map(name => ({
-      id: randomUUID(), type: 'function' as const, function: { name, arguments: JSON.stringify({ prompt: '完成本轮任务' }) },
+    const plan = (refs: string[], direct = false) => ({ role: 'assistant', tool_calls: refs.map(name => ({
+      id: randomUUID(), type: 'function' as const, function: { name, arguments: JSON.stringify({
+        prompt: '完成本轮任务', ...(direct && { instructions: '直接交付' }),
+      }) },
     })) });
     const requests: ChatRequest[] = [];
     let privateChildCalls = 0;
@@ -737,12 +740,13 @@ describe('Mastra runtime compatibility', () => {
         return marker!;
       };
       if (userText.includes('测交付')) {
-        if (!results.length) return chatResponse(body, plan(['agent-marketing']), 'tool_calls');
+        if (!results.length) return chatResponse(body, plan(['agent-marketing'], userText.includes('直出')), 'tool_calls');
+        if (userText.includes('核算')) return say(body, markerFor(marketing) + '\n核算结果：185');
         if (userText.includes('重复前缀')) return say(body, markerFor(marketing).replace('draft:', 'draft:draft:'));
         return say(body, userText.includes('主改') ? '主编另存的版本' : markerFor(marketing));
       }
       if (userText.includes('两份原样交付并附一句综合')) {
-        if (!results.length) return chatResponse(body, plan(['agent-personal-ip', 'agent-marketing']), 'tool_calls');
+        if (!results.length) return chatResponse(body, plan(['agent-personal-ip', 'agent-marketing'], true), 'tool_calls');
         previousMarker = markerFor(ip);
         return say(body, previousMarker + '\n\n' + markerFor(marketing) + '\n\n综合：适合先拍第一个镜头。');
       }
@@ -841,7 +845,23 @@ describe('Mastra runtime compatibility', () => {
       expect(visible((await send(sequentialThread, '继续')).wire)).toBe(marketing);
       const edits = randomUUID();
       const revise = async (text: string) => visible((await send(edits, '所选能力：获客引流\n测交付 ' + text)).wire);
-      expect(await revise('首稿')).toBe(marketing);
+      const beforeDirect = requests.length;
+      const direct = await send(edits, '所选能力：获客引流\n测交付 直出');
+      expect(requests).toHaveLength(beforeDirect + 2);
+      expect(visible(direct.wire)).toBe(marketing);
+      expect(frames(direct.wire).find(frame => frame.type === 'finish')?.payload.output.usage.totalTokens).toBe(15);
+      const observed = await api.request('/api/agents/huox/observe', { method: 'POST', headers,
+        body: JSON.stringify({ runId: direct.runId }), signal: AbortSignal.timeout(3000) });
+      expect(visible(await observed.text())).toBe(marketing);
+      const directHistory = await api.request('/api/memory/threads/' + edits + '/messages?agentId=huox', { headers });
+      const author = (await directHistory.json()).messages.find((message: { role: string }) => message.role === 'assistant');
+      expect(author.content.metadata).toMatchObject({ huahuoDraftWriter: 'agent-marketing', huahuoFinishReason: 'stop',
+        huahuoAgentCalls: [{ status: 'completed' }] });
+      expect(author.content.parts.filter((part: { type: string }) => part.type === 'text')
+        .map((part: { text: string }) => part.text).join('')).toBe(marketing);
+      expect(JSON.stringify(author)).not.toContain('直接交付');
+      const withFollowUp = await send(randomUUID(), '所选能力：获客引流\n测交付 直出后主 Agent 单独核算 128 加 57');
+      expect(visible(withFollowUp.wire)).toBe(marketing + '\n核算结果：185');
       expect(await revise('主改')).toBe('主编另存的版本');
       expect(handoffs.at(-1)).toBe('完成本轮任务');
       expect(await revise('续写')).toBe(marketing);
@@ -872,6 +892,12 @@ describe('Mastra runtime compatibility', () => {
         requestContext, memory: { thread: randomUUID(), resource: owner }, modelSettings: { maxRetries: 0 },
       });
       expect(generated.text).toBe(marketing);
+      const beforeGenerate = requests.length;
+      const single = await huoxAgent.generate('测交付 直出', {
+        requestContext, memory: { thread: randomUUID(), resource: owner }, modelSettings: { maxRetries: 0 },
+      });
+      expect(requests).toHaveLength(beforeGenerate + 2);
+      expect(single.text).toBe(marketing);
     } finally {
       await runtime.shutdown();
       if ('close' in storage) await storage.close();
